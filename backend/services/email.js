@@ -40,9 +40,48 @@ const templates = {
 };
 
 function emailConfigured() {
+  if (process.env.EMAIL_PROVIDER === "gmail-api") {
+    const { GMAIL_API_USER, GMAIL_OAUTH_CLIENT_ID, GMAIL_OAUTH_CLIENT_SECRET, GMAIL_OAUTH_REFRESH_TOKEN } = process.env;
+    return Boolean(GMAIL_API_USER && GMAIL_OAUTH_CLIENT_ID && GMAIL_OAUTH_CLIENT_SECRET && GMAIL_OAUTH_REFRESH_TOKEN);
+  }
   return process.env.EMAIL_PROVIDER === "gmail"
     ? Boolean(process.env.GMAIL_SMTP_USER && process.env.GMAIL_APP_PASSWORD)
     : Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+}
+
+async function sendWithGmailApi(type, to, message) {
+  const { GMAIL_API_USER, GMAIL_OAUTH_CLIENT_ID, GMAIL_OAUTH_CLIENT_SECRET, GMAIL_OAUTH_REFRESH_TOKEN } = process.env;
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    signal: AbortSignal.timeout(8000),
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: GMAIL_OAUTH_CLIENT_ID,
+      client_secret: GMAIL_OAUTH_CLIENT_SECRET,
+      refresh_token: GMAIL_OAUTH_REFRESH_TOKEN
+    })
+  });
+  const token = tokenResponse.ok && await tokenResponse.json();
+  if (typeof token?.access_token !== "string" || !token.access_token) {
+    console.warn("Gmail token refresh failed", { type, httpStatus: tokenResponse.status });
+    return { status: "failed" };
+  }
+
+  const transport = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" });
+  const mime = await transport.sendMail({ from: { name: "Ledger", address: GMAIL_API_USER }, to, ...message });
+  const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token.access_token}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ raw: mime.message.toString("base64url") })
+  });
+  const result = response.ok && await response.json();
+  if (typeof result?.id !== "string" || !result.id) {
+    console.warn("Gmail rejected message", { type, httpStatus: response.status });
+    return { status: "failed" };
+  }
+  console.info("Email accepted by provider", { type });
+  return { status: "accepted", providerId: result.id };
 }
 
 async function sendEmail(type, to, fields, key) {
@@ -53,6 +92,9 @@ async function sendEmail(type, to, fields, key) {
     return { status: "unavailable" };
   }
   try {
+    if (process.env.EMAIL_PROVIDER === "gmail-api") {
+      return await sendWithGmailApi(type, to, message);
+    }
     if (process.env.EMAIL_PROVIDER === "gmail") {
       const user = process.env.GMAIL_SMTP_USER;
       const transport = nodemailer.createTransport({

@@ -2,7 +2,7 @@
 
 ## Render demo deployment
 
-Connect this repository in Render and deploy the [Blueprint](render.yaml) from the deployment branch. Set a MongoDB Atlas replica-set URI for the demo database, the verified Resend sender and API key, and the Stripe sandbox key. Use the hosted service's HTTPS URL followed by `/api/webhooks/stripe` as a Stripe sandbox webhook endpoint. Subscribe to `payment_intent.succeeded` and `payment_intent.payment_failed` and set the endpoint's signing secret as `STRIPE_WEBHOOK_SECRET`. The service uses its Render hostname for Checkout returns. Verify `/api/health` shows a connected database.
+Connect this repository in Render and deploy the [Blueprint](render.yaml) from the deployment branch. Set a MongoDB Atlas replica-set URI for the demo database, configure an email provider in the service's **Environment** settings, and set the Stripe sandbox key. Use the hosted service's HTTPS URL followed by `/api/webhooks/stripe` as a Stripe sandbox webhook endpoint. Subscribe to `payment_intent.succeeded` and `payment_intent.payment_failed` and set the endpoint's signing secret as `STRIPE_WEBHOOK_SECRET`. The service uses its Render hostname for Checkout returns. Verify `/api/health` shows a connected database.
 
 Render's free service can sleep while idle. Automatic invoices, reminders, and retries resume when the service runs again. Keep the app open during the demo and use **Run scheduled retry now** to exercise a sandbox retry without waiting for its scheduled date. [Render free service limits](https://render.com/docs/free)
 
@@ -21,7 +21,7 @@ Ledger manages recurring subscriptions, invoices, payment attempts, and failed-p
 - React and Vite for the landing page, account screens, billing dashboard, and admin panel.
 - Node.js, Express, MongoDB, and Mongoose for the API, billing records, and persistent auth state.
 - bcryptjs and JWT for password hashing and authenticated sessions.
-- node-cron for due retries and billing notices. Resend handles transactional email. Stripe Checkout and PaymentIntents handle sandbox payments.
+- node-cron for due retries and billing notices. The configured email provider handles transactional email. Stripe Checkout and PaymentIntents handle sandbox payments.
 
 ## Local setup
 
@@ -44,8 +44,10 @@ The server creates model indexes before listening. Existing accounts can sign in
 | `PORT` | Express port. Defaults to 5000. |
 | `RESEND_API_KEY` | Resend credential with permission to send email. |
 | `EMAIL_FROM` | Sender address on a domain configured in Resend. A display name is optional. |
-| `EMAIL_PROVIDER` | Defaults to `resend`. Set to `gmail` to use Gmail SMTP on a host that permits outbound SMTP. |
+| `EMAIL_PROVIDER` | Defaults to `resend`. Use `gmail-api` for Gmail over HTTPS or `gmail` for Gmail SMTP on a host that permits outbound SMTP. |
 | `GMAIL_SMTP_USER`, `GMAIL_APP_PASSWORD` | Gmail sender and Google-generated app password. Required when Gmail is selected. |
+| `GMAIL_API_USER` | Gmail address that authorizes and sends Ledger emails in `gmail-api` mode. |
+| `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REFRESH_TOKEN` | OAuth credentials required in `gmail-api` mode. |
 | `PUBLIC_APP_URL` | Browser origin for Stripe checkout return links. Match the hostname and port the browser uses for Ledger. |
 | `STRIPE_SECRET_KEY` | Stripe sandbox secret key beginning with `sk_test_`. |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the Stripe webhook or the local Stripe CLI listener. |
@@ -55,6 +57,15 @@ The server creates model indexes before listening. Existing accounts can sign in
 | `MOCK_DUNNING_OUTCOME` | Optional development retry outcome, `success` or `failure`. |
 
 ## Email, authentication, and administration
+
+### Gmail API on Render
+
+1. Enable the Gmail API in a Google Cloud project. Configure Google Auth Platform with an External audience and add the sending Gmail address as a test user for a temporary demo.
+2. Create a Web application OAuth client. Add `https://developers.google.com/oauthplayground` as an authorized redirect URI. In [Google OAuth Playground](https://developers.google.com/oauthplayground), choose **Use your own OAuth credentials**, configure offline access, and authorize `https://www.googleapis.com/auth/gmail.send` as the sending Gmail account. Exchange the code for a refresh token.
+3. Set `GMAIL_API_USER` and the three OAuth variables in Render's **Environment** settings, then set `EMAIL_PROVIDER=gmail-api` when deploying the supporting code. Keep all secrets in the server environment. Only the sending account needs Google authorization.
+4. Confirm a Ledger sign-in code arrives at a separate inbox. Google refresh tokens issued in External Testing mode expire after seven days. Reauthorize before a later demo or follow Google's publishing requirements for ongoing use. [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+### Sign-in and account management
 
 Registration validates name, email, and matching passwords. The unique email index prevents concurrent duplicates. Password hashes remain in MongoDB. After a new account's first successful sign-in, Ledger sends a welcome email through the configured email provider. The email includes a link when a public HTTPS dashboard URL is configured. If the provider rejects the email, Ledger can try again after another successful sign-in.
 
@@ -68,7 +79,7 @@ Enable billing email jobs with `ENABLE_BILLING_EMAILS=true`. The scheduler consi
 
 In **Dashboard → Add subscription**, choose a service such as Spotify or JioHotstar, or select **Browse more services** to search the catalog. For a real subscription, enter the amount and dates from your receipt and select monthly or yearly billing. Ledger includes yearly plans at one-twelfth of their annual amount in monthly billing. Use the provider link to open its account page or billing instructions.
 
-The dashboard shows tracked renewals from three calendar days before the due date and keeps overdue entries visible until you record payment. Choose **Email me before renewal** on each tracked subscription to opt into one email per renewal through Resend. This opt-in is separate from `ENABLE_BILLING_EMAILS`, which controls automated billing notices for Ledger-managed invoices and subscriptions. Use **Not paid yet** to log a check-in without advancing the date. Starting on the billing date, **I paid → On the billing date** advances the renewal by its current billing interval. For a later payment, choose **On a different date** and enter the new billing date and monthly or yearly interval. Ledger starts the period on that date and calculates the next renewal. The subscription shows the history of your answers.
+The dashboard shows tracked renewals from three calendar days before the due date and keeps overdue entries visible until you record payment. Choose **Email me before renewal** on each tracked subscription to opt into one email per renewal. This opt-in is separate from `ENABLE_BILLING_EMAILS`, which controls automated billing notices for Ledger-managed invoices and subscriptions. Use **Not paid yet** to log a check-in without advancing the date. Starting on the billing date, **I paid → On the billing date** advances the renewal by its current billing interval. For a later payment, choose **On a different date** and enter the new billing date and monthly or yearly interval. Ledger starts the period on that date and calculates the next renewal. The subscription shows the history of your answers.
 
 **Import receipt** accepts pasted text, a text file, or a PDF with selectable text. Ledger looks for a service name and labeled billing fields, including INR amounts, explicit renewal dates, and billing period start dates. Review the result and complete any blank fields before selecting **Create subscription**. The browser reads the receipt locally and sends only the reviewed subscription fields when you save. Use dates such as `26 Nov 2026`, `2026-11-26`, or `26/11/2026` in pasted billing text.
 
