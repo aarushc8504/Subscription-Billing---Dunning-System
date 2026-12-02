@@ -1,42 +1,11 @@
 
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const { authenticate } = require("../middleware/auth");
 const Invoice = require("../models/Invoice");
-const { processInvoiceRetry } = require("../services/dunning");
+const { processInvoiceRetry, mockEnabled } = require("../services/dunning");
+const { getRetryDays } = require("../services/retry-policy");
 
 const router = express.Router();
-
-function authenticate(req, res, next) {
-  const header = req.headers.authorization;
-
-  if (!header || !header.startsWith("Bearer ")) {
-    return res.status(401).json({
-      message: "Authentication required."
-    });
-  }
-
-  try {
-    const decoded = jwt.verify(
-      header.split(" ")[1],
-      process.env.JWT_SECRET
-    );
-
-    req.userId =
-      decoded.id || decoded.userId || decoded._id || decoded.sub;
-
-    if (!req.userId) {
-      return res.status(401).json({
-        message: "Invalid authentication token."
-      });
-    }
-
-    next();
-  } catch (error) {
-    return res.status(401).json({
-      message: "Invalid or expired token."
-    });
-  }
-}
 
 router.use(authenticate);
 
@@ -64,7 +33,7 @@ router.get("/status/:invoiceId", async (req, res) => {
 });
 
 router.post("/test/:invoiceId", async (req, res) => {
-  if (process.env.NODE_ENV === "production") {
+  if (!mockEnabled()) {
     return res.status(404).json({
       message: "Route not found."
     });
@@ -91,6 +60,7 @@ router.post("/test/:invoiceId", async (req, res) => {
       });
     }
 
+    if (invoice.paymentProvider === "stripe" || invoice.stripeCheckout?.key) return res.sendStatus(409);
     if (["paid", "void"].includes(invoice.status)) {
       return res.status(400).json({
         message: "Choose an unpaid invoice for the dunning test."
@@ -128,6 +98,7 @@ router.post("/test/:invoiceId", async (req, res) => {
       new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000);
     invoice.dunningStatus = "retrying";
     invoice.nextRetryAt = now;
+    invoice.retryDays ||= await getRetryDays();
 
     if (mode === "full-failure") {
       invoice.retryCount = 0;
@@ -135,7 +106,7 @@ router.post("/test/:invoiceId", async (req, res) => {
 
       const results = [];
 
-      for (let i = 0; i < 4; i += 1) {
+      for (let i = 0; i < invoice.retryDays.length; i += 1) {
         const currentInvoice = await Invoice.findOne({
           _id: invoice._id,
           user: req.userId

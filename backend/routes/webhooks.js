@@ -3,15 +3,13 @@ const express = require("express");
 const mongoose = require("mongoose");
 const Invoice = require("../models/Invoice");
 const Payment = require("../models/Payment");
+const Subscription = require("../models/Subscription");
 const WebhookEvent = require("../models/WebhookEvent");
+const { mockEnabled } = require("../services/dunning");
+const { getRetryDays, retryDate } = require("../services/retry-policy");
 
 const router = express.Router();
-
-function addDays(date, days) {
-  const result = new Date(date);
-  result.setDate(result.getDate() + days);
-  return result;
-}
+router.use((req, res, next) => mockEnabled() ? next() : res.sendStatus(404));
 
 router.post("/mock", async (req, res) => {
   const expectedSecret = process.env.MOCK_WEBHOOK_SECRET;
@@ -55,6 +53,9 @@ router.post("/mock", async (req, res) => {
 
       if (!event) {
         throw error;
+      }
+      if (event.provider !== "mock" || String(event.invoice) !== invoiceId || event.type !== type) {
+        return res.status(409).json({ message: "This event ID is already associated with another event." });
       }
 
       if (event.status === "processed") {
@@ -120,6 +121,15 @@ router.post("/mock", async (req, res) => {
 
     const now = new Date();
     const succeeded = type === "payment.succeeded";
+    if (invoice.paymentProvider === "stripe" || invoice.stripeCheckout?.key ||
+        !invoice.billingPeriodStart || invoice.billingPeriodStart > now ||
+        !Number.isSafeInteger(invoice.amountInPaise) || invoice.amountInPaise <= 0) {
+      event.status = "failed";
+      event.resultMessage = "Invoice is ineligible for a development payment.";
+      await event.save();
+      return res.status(400).json({ message: event.resultMessage });
+    }
+    invoice.paymentProvider = "mock";
 
     await Payment.create({
       user: invoice.user,
@@ -143,18 +153,24 @@ router.post("/mock", async (req, res) => {
       if (!invoice.firstFailedAt) {
         invoice.firstFailedAt = now;
         invoice.retryCount = 0;
-        invoice.nextRetryAt = addDays(now, 1);
+        invoice.retryDays = await getRetryDays();
+        invoice.nextRetryAt = retryDate(now, invoice.retryDays, 0);
         invoice.dunningStatus = "retrying";
       } else if (
-        invoice.dunningStatus === "not_started" &&
-        invoice.retryCount < 4
+        invoice.dunningStatus === "not_started"
       ) {
-        invoice.nextRetryAt = addDays(now, 1);
-        invoice.dunningStatus = "retrying";
+        invoice.retryDays ||= await getRetryDays();
+        invoice.nextRetryAt = retryDate(invoice.firstFailedAt, invoice.retryDays, invoice.retryCount);
+        invoice.dunningStatus = invoice.nextRetryAt ? "retrying" : "exhausted";
       }
     }
 
     await invoice.save();
+    await Subscription.updateOne({
+      _id: invoice.subscription,
+      user: invoice.user,
+      status: succeeded ? "past_due" : { $in: ["active", "trialing"] }
+    }, { $set: { status: succeeded ? "active" : "past_due" } });
 
     event.status = "processed";
     event.resultMessage = succeeded
@@ -203,7 +219,7 @@ router.get("/events", async (req, res) => {
   }
 
   try {
-    const events = await WebhookEvent.find()
+    const events = await WebhookEvent.find({ provider: "mock" })
       .populate("invoice", "description status amountInPaise")
       .sort({ createdAt: -1 })
       .limit(100);

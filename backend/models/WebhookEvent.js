@@ -11,12 +11,12 @@ const webhookEventSchema = new mongoose.Schema({
   provider: {
     type: String,
     default: "mock",
-    enum: ["mock"]
+    enum: ["mock", "stripe"]
   },
   type: {
     type: String,
     required: true,
-    enum: ["payment.succeeded", "payment.failed"]
+    enum: ["payment.succeeded", "payment.failed", "payment_intent.succeeded", "payment_intent.payment_failed"]
   },
   invoice: {
     type: mongoose.Schema.Types.ObjectId,
@@ -37,10 +37,5 @@ const webhookEventSchema = new mongoose.Schema({
     default: null
   }
 }, { timestamps: true });
-
-webhookEventSchema.index(
-  { eventId: 1 },
-  { unique: true, name: "unique_webhook_event_id" }
-);
 
 module.exports = mongoose.model("WebhookEvent", webhookEventSchema);

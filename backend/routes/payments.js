@@ -1,59 +1,62 @@
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const { authenticate } = require("../middleware/auth");
 const mongoose = require("mongoose");
 
 const Invoice = require("../models/Invoice");
 const Payment = require("../models/Payment");
 const Subscription = require("../models/Subscription");
+const BillingNotice = require("../models/BillingNotice");
+const { confirmCheckout, createCheckout, runDemoRetry, startCardSetup, finishCardSetup } = require("../services/stripe-payments");
+const { getRetryDays, retryDate } = require("../services/retry-policy");
+const { mockEnabled } = require("../services/dunning");
 
 const router = express.Router();
 
-function authenticate(req, res, next) {
-  const header = req.headers.authorization;
-
-  if (!header || !header.startsWith("Bearer ")) {
-    return res.status(401).json({
-      message: "Authentication required."
-    });
-  }
-
-  try {
-    const decoded = jwt.verify(
-      header.slice(7),
-      process.env.JWT_SECRET
-    );
-
-    req.userId =
-      decoded.id ||
-      decoded.userId ||
-      decoded._id ||
-      decoded.sub;
-
-    if (!mongoose.isValidObjectId(req.userId)) {
-      return res.status(401).json({
-        message: "Invalid authentication token."
-      });
-    }
-
-    next();
-  } catch (error) {
-    return res.status(401).json({
-      message: "Invalid or expired token."
-    });
-  }
-}
-
 router.use(authenticate);
+
+router.get("/notifications", async (req, res) => {
+  const [subscriptions, invoices] = await Promise.all([
+    Subscription.find({ user: req.userId }).select("name").lean(),
+    Invoice.find({ user: req.userId, firstFailedAt: { $ne: null } }).select("description").lean()
+  ]);
+  const titles = new Map(subscriptions.map(item => [`renewal/${item._id}`, item.name]));
+  for (const item of invoices) titles.set(`failure/${item._id}`, item.description);
+  const filters = [...titles.keys()].map(key => key.startsWith("renewal/") ? { _id: new RegExp("^" + key + "/") } : { _id: key });
+  const notices = filters.length ? await BillingNotice.find({ $or: filters }).select("state attempts createdAt updatedAt")
+    .sort({ updatedAt: -1 }).limit(100).lean() : [];
+  res.json({ notices: notices.map(({ _id, ...notice }) => {
+    const [type, id] = _id.split("/");
+    return { ...notice, id: _id, type, title: titles.get(type + "/" + id) };
+  }) });
+});
+
+router.post("/subscriptions/:id/retry-card", async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  res.json({ url: await startCardSetup(req.user, req.params.id) });
+});
+
+router.post("/subscriptions/:id/confirm-retry-card", async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id) || !/^cs_test_[a-zA-Z0-9]+$/.test(req.body?.sessionId || "")) {
+    return res.sendStatus(400);
+  }
+  res.json({ last4: await finishCardSetup(req.user, req.params.id, req.body.sessionId) });
+});
+
+router.post("/:invoiceId/run-demo-retry", async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.invoiceId)) return res.sendStatus(400);
+  res.json({ status: await runDemoRetry(req.user, req.params.invoiceId) });
+});
 
 router.get("/", async (req, res) => {
   try {
     const payments = await Payment.find({
-      user: req.userId
+      user: req.userId,
+      ...(mockEnabled() ? {} : { provider: { $ne: "mock" } })
     })
       .populate(
-        "invoice",
-        "description amountInPaise status dueDate billingPeriodStart billingPeriodEnd"
+        { path: "invoice", select: "description amountInPaise status dueDate billingPeriodStart billingPeriodEnd", match: { user: req.userId } }
       )
+      .select("-providerAttemptKey")
       .sort({ createdAt: -1 });
 
     return res.json({
@@ -69,7 +72,24 @@ router.get("/", async (req, res) => {
   }
 });
 
+router.post("/:invoiceId/checkout", async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.invoiceId) ||
+      (req.body?.saveCard !== undefined && typeof req.body.saveCard !== "boolean")) {
+    return res.status(400).json({ message: "Provide a valid invoice ID and card preference." });
+  }
+  const checkoutUrl = await createCheckout(req.user, req.params.invoiceId, req.body?.saveCard === true);
+  res.json(checkoutUrl ? { checkoutUrl } : { paymentConfirmed: true });
+});
+
+router.post("/:invoiceId/confirm-checkout", async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.invoiceId)) {
+    return res.status(400).json({ message: "Invalid invoice ID." });
+  }
+  const paymentConfirmed = await confirmCheckout(req.user, req.params.invoiceId);
+  res.json({ paymentConfirmed });
+});
 router.post("/:invoiceId/attempt", async (req, res) => {
+  if (!mockEnabled()) return res.sendStatus(404);
   try {
     const { invoiceId } = req.params;
     const { outcome } = req.body;
@@ -96,6 +116,8 @@ router.post("/:invoiceId/attempt", async (req, res) => {
         message: "Invoice not found."
       });
     }
+    if (invoice.paymentProvider === "stripe" || invoice.stripeCheckout?.key) return res.sendStatus(409);
+    invoice.paymentProvider = "mock";
 
     if (["paid", "void"].includes(invoice.status)) {
       return res.status(400).json({
@@ -182,15 +204,13 @@ router.post("/:invoiceId/attempt", async (req, res) => {
     if (!invoice.firstFailedAt) {
       invoice.firstFailedAt = now;
       invoice.retryCount = 0;
-      invoice.nextRetryAt = new Date(
-        now.getTime() + 24 * 60 * 60 * 1000
-      );
+      invoice.retryDays = await getRetryDays();
+      invoice.nextRetryAt = retryDate(now, invoice.retryDays, 0);
       invoice.dunningStatus = "retrying";
     } else if (invoice.dunningStatus === "not_started") {
       invoice.dunningStatus = "retrying";
-      invoice.nextRetryAt = new Date(
-        now.getTime() + 24 * 60 * 60 * 1000
-      );
+      invoice.retryDays ||= await getRetryDays();
+      invoice.nextRetryAt = retryDate(now, invoice.retryDays, 0);
     }
 
     await invoice.save();

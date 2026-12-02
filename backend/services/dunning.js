@@ -2,21 +2,22 @@
 const Invoice = require("../models/Invoice");
 const Payment = require("../models/Payment");
 const Subscription = require("../models/Subscription");
+const { getRetryDays, retryDate } = require("./retry-policy");
+const { processStripeRetry } = require("./stripe-payments");
 
-const RETRY_DAYS = [1, 3, 5, 7];
-const MAX_RETRIES = RETRY_DAYS.length;
-
-function addDays(date, days) {
-  const result = new Date(date);
-  result.setDate(result.getDate() + days);
-  return result;
+function mockEnabled() {
+  return process.env.NODE_ENV !== "production" && process.env.ENABLE_MOCK_PAYMENTS === "true";
 }
 
 async function processInvoiceRetry(invoice, forcedOutcome) {
+  if (invoice.paymentProvider === "stripe" || invoice.stripeCheckout?.key) {
+    return { processed: false, reason: "Stripe invoices cannot be simulated." };
+  }
+  const retryDays = invoice.retryDays || await getRetryDays();
   if (
     invoice.status !== "past_due" ||
     invoice.dunningStatus !== "retrying" ||
-    invoice.retryCount >= MAX_RETRIES
+    invoice.retryCount >= retryDays.length
   ) {
     return {
       processed: false,
@@ -66,6 +67,8 @@ async function processInvoiceRetry(invoice, forcedOutcome) {
   if (!invoice.firstFailedAt) {
     invoice.firstFailedAt = now;
   }
+  invoice.retryDays = retryDays;
+  invoice.paymentProvider = "mock";
 
   const payment = await Payment.create({
     user: invoice.user,
@@ -114,7 +117,7 @@ async function processInvoiceRetry(invoice, forcedOutcome) {
 
   invoice.retryCount += 1;
 
-  if (invoice.retryCount >= MAX_RETRIES) {
+  if (invoice.retryCount >= retryDays.length) {
     invoice.dunningStatus = "exhausted";
     invoice.nextRetryAt = null;
 
@@ -142,10 +145,7 @@ async function processInvoiceRetry(invoice, forcedOutcome) {
     };
   }
 
-  invoice.nextRetryAt = addDays(
-    invoice.firstFailedAt,
-    RETRY_DAYS[invoice.retryCount]
-  );
+  invoice.nextRetryAt = retryDate(invoice.firstFailedAt, retryDays, invoice.retryCount);
 
   await invoice.save();
 
@@ -168,14 +168,15 @@ async function processDueRetries() {
     dunningStatus: "retrying",
     billingPeriodStart: { $lte: now },
     nextRetryAt: { $lte: now },
-    retryCount: { $lt: MAX_RETRIES }
+    ...(mockEnabled() ? {} : { paymentProvider: "stripe" })
   });
 
   const results = [];
 
   for (const invoice of dueInvoices) {
     try {
-      results.push(await processInvoiceRetry(invoice));
+      if (invoice.paymentProvider === "stripe") await processStripeRetry(invoice);
+      else results.push(await processInvoiceRetry(invoice));
     } catch (error) {
       console.error(
         `Dunning retry failed for invoice ${invoice._id}:`,
@@ -193,5 +194,6 @@ async function processDueRetries() {
 
 module.exports = {
   processDueRetries,
-  processInvoiceRetry
+  processInvoiceRetry,
+  mockEnabled
 };

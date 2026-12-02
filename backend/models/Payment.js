@@ -32,7 +32,7 @@ const paymentSchema = new mongoose.Schema(
     provider: {
       type: String,
       default: "mock",
-      enum: ["mock"]
+      enum: ["mock", "stripe"]
     },
     status: {
       type: String,
@@ -46,11 +46,16 @@ const paymentSchema = new mongoose.Schema(
     paidAt: {
       type: Date,
       default: null
-    }
+    },
+    environment: { type: String, enum: ["sandbox", "live"] },
+    attemptKind: { type: String, enum: ["checkout", "retry"] },
+    providerAttemptKey: { type: String },
+    occurredAt: Date
   },
   { timestamps: true }
 );
 
 paymentSchema.index({ user: 1, createdAt: -1 });
+paymentSchema.index({ providerAttemptKey: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model("Payment", paymentSchema);
