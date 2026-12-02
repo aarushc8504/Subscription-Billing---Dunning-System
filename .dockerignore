@@ -1,0 +1,15 @@
+*
+!package.json
+!package-lock.json
+!index.html
+!vite.config.mjs
+!src/
+!src/**
+!shared/
+!shared/**
+!backend/
+!backend/**
+**/.env
+**/.env.*
+**/*.pem
+**/*.key

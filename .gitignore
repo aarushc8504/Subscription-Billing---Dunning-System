@@ -1,0 +1,5 @@
+node_modules/
+backend/.env
+coverage/
+dist/
+.ledger-test-runtime/

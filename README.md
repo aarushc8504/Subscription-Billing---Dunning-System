@@ -1,1 +1,135 @@
-# Subscription-Billing---Dunning-System
+# Ledger
+
+## Render demo deployment
+
+Connect this repository in Render and deploy the [Blueprint](render.yaml) from the deployment branch. Set a MongoDB Atlas replica-set URI for the demo database, the verified Resend sender and API key, and the Stripe sandbox key. Use the hosted service's HTTPS URL followed by `/api/webhooks/stripe` as a Stripe sandbox webhook endpoint. Subscribe to `payment_intent.succeeded` and `payment_intent.payment_failed` and set the endpoint's signing secret as `STRIPE_WEBHOOK_SECRET`. The service uses its Render hostname for Checkout returns. Verify `/api/health` shows a connected database.
+
+Render's free service can sleep while idle. Automatic invoices, reminders, and retries resume when the service runs again. Keep the app open during the demo and use **Run scheduled retry now** to exercise a sandbox retry without waiting for its scheduled date. [Render free service limits](https://render.com/docs/free)
+
+## Billing tools
+
+- Use **Set up retry card** on a sandbox subscription to authorize a test card with Stripe without paying an invoice. Return from Checkout to confirm the card in Ledger.
+- Open **Activity** beside an invoice for payment attempts, the retry schedule, and recovery. Times use IST.
+- Turn on **Automatic invoices** for an active Ledger-managed subscription. Ledger creates one invoice per due period and advances the billing date.
+- Use **Calendar** for upcoming invoices, renewals, and retries. Sandbox charges are excluded from the amount due.
+- Use **Notifications** to see recent billing emails and their provider status.
+
+Ledger manages recurring subscriptions, invoices, payment attempts, and failed-payment recovery. Users sign in with a password and an email code, then manage their own billing records. Administrators manage accounts, retry schedules, and billing email templates.
+
+## Technology
+
+- React and Vite for the landing page, account screens, billing dashboard, and admin panel.
+- Node.js, Express, MongoDB, and Mongoose for the API, billing records, and persistent auth state.
+- bcryptjs and JWT for password hashing and authenticated sessions.
+- node-cron for due retries and billing notices. Resend handles transactional email. Stripe Checkout and PaymentIntents handle sandbox payments.
+
+## Local setup
+
+Use Node.js 22.13 or newer and a MongoDB replica set. A single-node replica set works for local development. MongoDB transactions protect Stripe outcome recording and concurrent administrator deletions.
+
+1. Run `npm ci`.
+2. Copy `backend/.env.example` to `backend/.env` and configure the variables below. If you already have an environment file, add the required settings to it.
+3. Start MongoDB. For a new local instance, create a data directory, run `mongod --dbpath <data-directory> --bind_ip 127.0.0.1 --port 27017 --replSet rs0`, then initialize it once using `mongosh --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]})"`. Use the example MongoDB URI after the node becomes primary.
+4. Run `npm run build`, then `npm start`. Open the app at `http://localhost:5000` or the port configured in `backend/.env`.
+5. For frontend development, run `npm run dev` and `npm run dev:web` in separate terminals. Open Vite’s URL. Set `LEDGER_API_ORIGIN` in the Vite terminal if the API uses a different address from `http://localhost:5000`.
+
+The server creates model indexes before listening. Existing accounts can sign in with their existing password and receive the new email challenge. Legacy JWTs issued before OTP was added require a fresh sign-in. Enter and price alternative plans in the dashboard for each subscription. Existing database rows have no reliable marker for the old automatically seeded subscriptions, so inspect legacy records before treating them as genuine billing data.
+
+## Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `MONGODB_URI` | MongoDB connection string including the database and replica set. |
+| `JWT_SECRET` | Random secret of at least 32 bytes. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and keep it in the environment file. |
+| `PORT` | Express port. Defaults to 5000. |
+| `RESEND_API_KEY` | Resend credential with permission to send email. |
+| `EMAIL_FROM` | Sender address on a domain configured in Resend. A display name is optional. |
+| `EMAIL_PROVIDER` | Defaults to `resend`. Set to `gmail` to use Gmail SMTP on a host that permits outbound SMTP. |
+| `GMAIL_SMTP_USER`, `GMAIL_APP_PASSWORD` | Gmail sender and Google-generated app password. Required when Gmail is selected. |
+| `PUBLIC_APP_URL` | Browser origin for Stripe checkout return links. Match the hostname and port the browser uses for Ledger. |
+| `STRIPE_SECRET_KEY` | Stripe sandbox secret key beginning with `sk_test_`. |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret of the Stripe webhook or the local Stripe CLI listener. |
+| `ENABLE_BILLING_EMAILS` | Set to `true` to send scheduled renewal and failed-payment messages. Welcome and OTP messages use the configured provider independently. |
+| `ENABLE_MOCK_PAYMENTS` | Development-only opt-in for legacy simulation endpoints and records. Defaults to `false` and is ignored in production. |
+| `MOCK_WEBHOOK_SECRET` | Shared secret for the optional development webhook. |
+| `MOCK_DUNNING_OUTCOME` | Optional development retry outcome, `success` or `failure`. |
+
+## Email, authentication, and administration
+
+Registration validates name, email, and matching passwords. The unique email index prevents concurrent duplicates. Password hashes remain in MongoDB. After a new account's first successful sign-in, Ledger sends a welcome email through the configured email provider. The email includes a link when a public HTTPS dashboard URL is configured. If the provider rejects the email, Ledger can try again after another successful sign-in.
+
+A correct password starts a challenge and sends a six-digit code. Codes expire after five minutes. Each challenge permits five invalid guesses and up to three resends, with at least 60 seconds between sends and a 15-minute overall deadline. A resend invalidates the previous code. Password and OTP endpoints also enforce database-backed rate limits. Only atomic consumption of a valid code can issue a JWT. The JWT references a one-day database session. React restores the session through the API and logout revokes it in MongoDB.
+
+Register the first administrator through the normal flow. From a shell with authorized database access, run `npm run promote-admin -- <existing-account-email>`. Administrators sign in with OTP and access the **Admin** page. They can search, filter, add, inspect, update, and delete accounts. New accounts always start as users. Deletion requires typing the target’s email, revokes their sessions, and retains billing records. The API prevents self-deletion and protects the last administrator. The bootstrap command is the role assignment entry point.
+
+Enable billing email jobs with `ENABLE_BILLING_EMAILS=true`. The scheduler considers renewals within three days and first payment failures from the previous seven days. It stores send status per renewal date or failed invoice and retries provider failures up to three attempts. Edit the subject and body of each event type in **Admin → Billing settings**. Supported fields are `{{name}}`, `{{subscription}}`, `{{date}}`, `{{amount}}`, and `{{advice}}`. A validated risk prediction can adjust the advice. Otherwise the template uses standard advice. Stripe test failures are labeled **Sandbox** in email.
+
+## Billing and Stripe sandbox
+
+In **Dashboard → Add subscription**, choose a service such as Spotify or JioHotstar, or select **Browse more services** to search the catalog. For a real subscription, enter the amount and dates from your receipt and select monthly or yearly billing. Ledger includes yearly plans at one-twelfth of their annual amount in monthly billing. Use the provider link to open its account page or billing instructions.
+
+The dashboard shows tracked renewals from three calendar days before the due date and keeps overdue entries visible until you record payment. Choose **Email me before renewal** on each tracked subscription to opt into one email per renewal through Resend. This opt-in is separate from `ENABLE_BILLING_EMAILS`, which controls automated billing notices for Ledger-managed invoices and subscriptions. Use **Not paid yet** to log a check-in without advancing the date. Starting on the billing date, **I paid → On the billing date** advances the renewal by its current billing interval. For a later payment, choose **On a different date** and enter the new billing date and monthly or yearly interval. Ledger starts the period on that date and calculates the next renewal. The subscription shows the history of your answers.
+
+**Import receipt** accepts pasted text, a text file, or a PDF with selectable text. Ledger looks for a service name and labeled billing fields, including INR amounts, explicit renewal dates, and billing period start dates. Review the result and complete any blank fields before selecting **Create subscription**. The browser reads the receipt locally and sends only the reviewed subscription fields when you save. Use dates such as `26 Nov 2026`, `2026-11-26`, or `26/11/2026` in pasted billing text.
+
+To demonstrate Stripe payments for a streaming example, choose a service and select **Use for sandbox demo**. Enter a test price and dates, then generate the labeled demo invoice and follow the sandbox steps below. Demo subscriptions are excluded from monthly billing totals and subscription counts. Use **Turn on sandbox emails** on a demo subscription to receive sandbox-labeled renewal reminders and failed-payment alerts. Sandbox email opt-in uses the configured email provider independently of `ENABLE_BILLING_EMAILS`.
+
+Once a subscription is canceled, choose **Delete subscription** to remove it from the subscription list and status counts. Invoice and payment history remain available in their respective tabs.
+
+1. Configure a Stripe sandbox key, the webhook signing secret, and `PUBLIC_APP_URL`.
+2. Point your local Stripe CLI listener at Ledger. For port 5000, run `stripe listen --events payment_intent.succeeded,payment_intent.payment_failed --forward-to localhost:5000/api/webhooks/stripe` and use the signing secret it prints. [Stripe webhook setup](https://docs.stripe.com/webhooks)
+3. Add a subscription and generate an invoice with a valid billing period. Open its sandbox checkout and use Stripe test card details. The browser return does not settle the invoice. Refresh billing after the signed webhook arrives. [Stripe testing](https://docs.stripe.com/testing)
+4. To test automatic retries, select **Allow scheduled sandbox retries for this subscription** and complete a successful checkout to save the test card. If a subsequent invoice fails, Ledger retries using that saved card once the retry is due and the existing Checkout session has expired. Without a saved method, the invoice shows **Needs a saved card** and the user can open a new checkout.
+
+Stripe settlements verify the raw event signature, sandbox mode, associated invoice and account, amount, and currency. Payment recording, invoice and subscription state updates, and event deduplication run as a MongoDB transaction. Outstanding invoice figures and subscription counts come from MongoDB. The recovery rate is recovered invoices divided by invoices with a recorded failure. Development simulations are excluded from payment analytics.
+
+Administrators configure 1–10 increasing retry days relative to the first failure. The default schedule is days 1, 3, 5, and 7. Each new failed invoice snapshots the active policy for consistent handling of in-progress retries. The scheduler polls every minute.
+
+## Payment failure risk model
+
+Ledger fits a regularized logistic regression against the signed-provider outcomes in an account’s historical payment data. It estimates whether the next invoice’s first checkout attempt will fail. The features are the log-transformed invoice amount, the prior first-attempt failure rate for that subscription, and the log-transformed number of consecutive prior failures. Payment rows are sorted by event occurrence, restricted to the account and one environment, and deduplicated to the first observed checkout outcome per invoice. Invalid rows and retry attempts are excluded. Same-time outcomes are added to history after their features are calculated.
+
+Training uses the earliest 75% of eligible examples, and evaluation uses the later 25%, with timestamp ties kept together. The model standardizes feature values using the training data, learns coefficients by gradient descent, and compares held-out log loss to a constant training failure-rate baseline. It requires at least 32 eligible examples with both outcome classes represented in both splits. A subscription also needs at least three prior invoices with checkout outcomes. The prediction uses the current subscription price and its history. Risks are low below 35%, medium from 35% to below 65%, and high from 65%. The dashboard shows the strongest signed feature contributions as increases or decreases relative to the model’s training reference.
+
+When verified payment history is too sparse or the classifier fails the holdout check, Ledger shows a low-confidence estimate using a Beta(1,1) prior and the subscription's first-attempt successes and failures. Without verified outcomes for that subscription, the estimate is unavailable. Stripe sandbox history produces estimates labeled for test payments. Mock development transactions are excluded.
+
+## REST API
+
+Authenticated endpoints require `Authorization: Bearer <JWT>`. Ownership checks apply to all account billing records. Admin endpoints also require the database account to have the administrator role.
+
+| Method and path | Request or result |
+| --- | --- |
+| `GET /api/health` | API and MongoDB connection status. |
+| `POST /api/auth/register` | Submit `name`, `email`, `password`, `confirmPassword`, and optional `phone`. Returns the account. |
+| `POST /api/auth/login` | Submit `email` and `password`. Returns the challenge ID and timing. |
+| `POST /api/auth/verify-otp` | Submit `challengeId` and six-digit `code` as text. Returns the JWT and user. |
+| `POST /api/auth/resend-otp` | Submit `challengeId`. Sends a replacement code if eligible. |
+| `GET /api/auth/session`, `POST /api/auth/logout` | Restore or revoke the current session. |
+| `GET /api/profile`, `PATCH /api/profile` | Read or change `name`, `email`, and `phone`. |
+| `GET /api/subscriptions`, `POST /api/subscriptions` | List or create subscriptions. Create expects `name`, `priceInPaise` per billing period, `currentPeriodStart`, and `nextBillingDate`. Set `billingInterval` to `month` (default) or `year` for any billing mode. Ledger derives a plan label from the interval unless an existing API caller supplies a plan name for a custom or sandbox subscription. Streaming shortcuts set `streamingProvider` and `billingMode` (`external` or `demo`). |
+| `GET /api/subscriptions/:id/plans`, `PUT /api/subscriptions/:id/plans` | Read or replace the `plans` array of plan names and prices in paise. |
+| `POST /api/subscriptions/:id/change-plan`, `GET /api/subscriptions/:id/changes` | Change to an alternative `planName` with proration or read plan changes. |
+| `PATCH /api/subscriptions/:id/cancel` | Cancel a subscription. |
+| `PATCH /api/subscriptions/:id/renewal-reminders` | Set `enabled` to opt a tracked subscription into renewal email or a sandbox demo into renewal and failed-payment email. |
+| `DELETE /api/subscriptions/:id` | Remove a canceled subscription owned by the signed-in account from the subscription list while retaining invoice and payment history. |
+| `POST /api/subscriptions/:id/renewal-check-ins` | Record `dueOn` and `response` (`paid` or `unpaid`). A paid check-in requires `paidOn` in `YYYY-MM-DD` format on or after `dueOn`. For late payments, also send `billingInterval` as `month` or `year`. The server computes the next renewal. |
+| `GET /api/invoices`, `GET /api/invoices/:id`, `GET /api/invoices/subscription/:id/history` | Account invoices and subscription billing history. |
+| `POST /api/invoices/generate` | Submit `subscriptionId`, `billingPeriodStart`, `billingPeriodEnd`, and `dueDate`. Use ISO dates. |
+| `GET /api/payments`, `POST /api/payments/:invoiceId/checkout` | List attempts or request a Stripe sandbox checkout URL. Checkout accepts optional boolean `saveCard`. |
+| `POST /api/payments/:invoiceId/confirm-checkout` | Recheck the signed-in owner's existing Stripe Checkout and record a confirmed successful sandbox payment if needed. |
+| `GET /api/dunning/status/:invoiceId` | Read the status, next attempt, and retry count. |
+| `POST /api/webhooks/stripe` | Accepts signed Stripe sandbox events and uses Stripe authentication in place of an account JWT. |
+| `GET /api/analytics`, `GET /api/analytics/subscriptions/:id/risk` | Account billing metrics and subscription risk. |
+| `GET /api/admin/users`, `POST /api/admin/users` | List with optional `q`, `role`, and `page`, or create an ordinary account. |
+| `GET /api/admin/users/:id`, `PATCH /api/admin/users/:id`, `DELETE /api/admin/users/:id` | Inspect, update, or delete. Deletion accepts `confirmEmail`. |
+| `GET /api/admin/settings`, `PUT /api/admin/settings` | Read or set `retryDays` and the `templates` object. |
+
+The optional development endpoints are `POST /api/payments/:invoiceId/attempt`, `POST /api/dunning/test/:invoiceId`, `POST /api/webhooks/mock`, and `GET /api/webhooks/events`. Mock webhook endpoints require the `x-webhook-secret` header.
+
+## Manual verification
+
+Run `npm run build` and `npm start`. Check `/api/health` for a connected database, then sign in and verify that the dashboard loads. Open a sandbox invoice to check payment and retry behavior.
+
+Live inbox delivery and a payment through the actual Stripe sandbox require configured provider accounts. Use a test recipient and Stripe test payment details when checking those integrations.
+
+See [TEAM_CONTRIBUTION.md](TEAM_CONTRIBUTION.md) for module responsibilities and [PROJECT_AUDIT.md](PROJECT_AUDIT.md) for the pre-implementation assessment and presentation scope.
