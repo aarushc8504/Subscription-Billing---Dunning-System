@@ -1,34 +1,14 @@
 
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const { authenticate } = require("../middleware/auth");
 const mongoose = require("mongoose");
 
 const Invoice = require("../models/Invoice");
 const Subscription = require("../models/Subscription");
+const Payment = require("../models/Payment");
+const { hiddenInvoiceFields } = require("../services/stripe-payments");
 
 const router = express.Router();
-
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers.authorization;
-  const token = authHeader && authHeader.split(" ")[1];
-
-  if (!token) {
-    return res.status(401).json({
-      message: "Authentication token required."
-    });
-  }
-
-  jwt.verify(token, process.env.JWT_SECRET, (error, decoded) => {
-    if (error) {
-      return res.status(403).json({
-        message: "Invalid or expired authentication token."
-      });
-    }
-
-    req.user = decoded;
-    next();
-  });
-}
 
 function getUserId(req) {
   return req.user?.userId || req.user?.id || req.user?._id || req.user?.sub;
@@ -52,7 +32,18 @@ function isValidObjectId(value) {
   return mongoose.isValidObjectId(value);
 }
 
-router.use(authenticateToken);
+async function markLegacySimulations(user, invoices) {
+  const possible = invoices.filter(invoice => !invoice.paymentProvider).map(invoice => invoice._id);
+  if (!possible.length) return invoices;
+  const ids = await Payment.distinct("invoice", { user, invoice: { $in: possible }, provider: "mock" });
+  const simulated = new Set(ids.map(String));
+  for (const invoice of invoices) {
+    if (!invoice.paymentProvider && simulated.has(String(invoice._id))) invoice.paymentProvider = "mock";
+  }
+  return invoices;
+}
+
+router.use(authenticate);
 
 /*
   GET /api/invoices
@@ -71,11 +62,12 @@ router.get("/", async (req, res) => {
     const invoices = await Invoice.find({
       user: userId
     })
-      .populate("subscription", "name planName")
+      .select(hiddenInvoiceFields)
+      .populate({ path: "subscription", select: "name planName", match: { user: userId } })
       .sort({ createdAt: -1 });
 
     return res.json({
-      invoices,
+      invoices: await markLegacySimulations(userId, invoices),
       count: invoices.length
     });
   } catch (error) {
@@ -127,6 +119,7 @@ router.get(
         billingPeriodStart: -1,
         createdAt: -1
       });
+      await markLegacySimulations(userId, invoices);
 
       return res.json({
         subscription: {
@@ -143,6 +136,8 @@ router.get(
           billingPeriodEnd: invoice.billingPeriodEnd,
           dueDate: invoice.dueDate,
           status: invoice.status,
+          paymentProvider: invoice.paymentProvider,
+          paymentEnvironment: invoice.paymentEnvironment,
           paidAt: invoice.paidAt,
           firstFailedAt: invoice.firstFailedAt,
           retryCount: invoice.retryCount,
@@ -186,7 +181,7 @@ router.get("/:id", async (req, res) => {
     const invoice = await Invoice.findOne({
       _id: id,
       user: userId
-    }).populate("subscription", "name planName");
+    }).select(hiddenInvoiceFields).populate({ path: "subscription", select: "name planName", match: { user: userId } });
 
     if (!invoice) {
       return res.status(404).json({
@@ -194,6 +189,7 @@ router.get("/:id", async (req, res) => {
       });
     }
 
+    await markLegacySimulations(userId, [invoice]);
     return res.json({
       invoice
     });
@@ -253,6 +249,10 @@ router.post("/generate", async (req, res) => {
       });
     }
 
+    if (subscription.billingMode === "external") {
+      return res.status(400).json({ message: "This subscription is billed by its streaming provider." });
+    }
+
     if (subscription.status === "canceled") {
       return res.status(400).json({
         message: "Cannot generate an invoice for a canceled subscription."
@@ -274,6 +274,10 @@ router.post("/generate", async (req, res) => {
       return res.status(400).json({
         message: "Billing period end must be after its start."
       });
+    }
+
+    if (invoiceDueDate < periodStart) {
+      return res.status(400).json({ message: "The due date cannot precede the billing period." });
     }
 
     const amountInPaise = Number(
@@ -314,7 +318,7 @@ router.post("/generate", async (req, res) => {
     const invoice = await Invoice.create({
       user: userId,
       subscription: subscriptionId,
-      description: `${subscriptionName} subscription billing`,
+      description: `${subscription.billingMode === "demo" ? "Sandbox demo · " : ""}${subscriptionName} subscription billing`,
       amountInPaise,
       currency: "INR",
       billingPeriodStart: periodStart,

@@ -1,107 +1,15 @@
 
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const { authenticate } = require("../middleware/auth");
 const mongoose = require("mongoose");
 
 const Subscription = require("../models/Subscription");
 const PlanChange = require("../models/PlanChange");
 const Invoice = require("../models/Invoice");
+const streamingProviders = require("../../shared/streaming-providers.json");
+const { followingBillingDate } = require("../services/automatic-invoices");
 
 const router = express.Router();
-
-const demoSubscriptions = [
-    {
-        name: "Netflix",
-        planName: "Premium",
-        priceInPaise: 64900,
-        color: "#E50914",
-        icon: "film",
-        status: "active"
-    },
-    {
-        name: "Prime Video",
-        planName: "Monthly",
-        priceInPaise: 29900,
-        color: "#3295D8",
-        icon: "play",
-        status: "active"
-    },
-    {
-        name: "YouTube Premium",
-        planName: "Individual",
-        priceInPaise: 14900,
-        color: "#FF0000",
-        icon: "play",
-        status: "past_due"
-    },
-    {
-        name: "Jio Cinema",
-        planName: "Premium",
-        priceInPaise: 89900,
-        color: "#7656C8",
-        icon: "tv",
-        status: "active"
-    },
-    {
-        name: "Disney+ Hotstar",
-        planName: "Super",
-        priceInPaise: 29900,
-        color: "#1766C1",
-        icon: "star",
-        status: "active"
-    }
-];
-
-const planCatalog = {
-    "Netflix": [
-        { planName: "Basic", priceInPaise: 19900 },
-        { planName: "Standard", priceInPaise: 49900 },
-        { planName: "Premium", priceInPaise: 64900 }
-    ],
-    "Prime Video": [
-        { planName: "Mobile", priceInPaise: 14900 },
-        { planName: "Monthly", priceInPaise: 29900 },
-        { planName: "Premium", priceInPaise: 49900 }
-    ],
-    "YouTube Premium": [
-        { planName: "Lite", priceInPaise: 8990 },
-        { planName: "Individual", priceInPaise: 14900 },
-        { planName: "Family", priceInPaise: 29900 }
-    ],
-    "Jio Cinema": [
-        { planName: "Mobile", priceInPaise: 29900 },
-        { planName: "Premium", priceInPaise: 89900 },
-        { planName: "Family", priceInPaise: 149900 }
-    ],
-    "Disney+ Hotstar": [
-        { planName: "Mobile", priceInPaise: 14900 },
-        { planName: "Super", priceInPaise: 29900 },
-        { planName: "Premium", priceInPaise: 49900 }
-    ]
-};
-
-function authenticate(req, res, next) {
-    const header = req.headers.authorization;
-
-    if (!header || !header.startsWith("Bearer ")) {
-        return res.status(401).json({
-            message: "Please log in to continue."
-        });
-    }
-
-    try {
-        req.user = jwt.verify(
-            header.slice(7),
-            process.env.JWT_SECRET
-        );
-
-        next();
-    } catch {
-        return res.status(401).json({
-            message: "Session invalid or expired. Please log in again."
-        });
-    }
-}
 
 function getUserId(req) {
     return req.user.id ||
@@ -111,30 +19,44 @@ function getUserId(req) {
 }
 
 
-async function ensureDemoSubscriptions(userId) {
-    const existing = await Subscription.exists({ user: userId });
+router.use(authenticate);
 
-    if (existing) {
-        return;
-    }
-
-    const now = new Date();
-    const nextBillingDate = new Date(
-        now.getTime() + 30 * 24 * 60 * 60 * 1000
-    );
-
-    await Subscription.insertMany(
-        demoSubscriptions.map(subscription => ({
-            ...subscription,
-            user: userId,
-            currentPeriodStart: now,
-            nextBillingDate
-        }))
-    );
+function cleanPlan(plan) {
+    const { planName, priceInPaise } = plan || {};
+    if (typeof planName !== "string" || !planName.trim() || planName.trim().length > 80 ||
+        !Number.isSafeInteger(priceInPaise) || priceInPaise < 0 || priceInPaise > 99999999) return null;
+    return { planName: planName.trim(), priceInPaise };
 }
 
+function intervalLabel(interval) {
+    return interval === "year" ? "Yearly" : "Monthly";
+}
 
-router.use(authenticate);
+router.post("/", async (req, res) => {
+    const { name, planName, priceInPaise, currentPeriodStart, nextBillingDate, billingMode = "ledger",
+        streamingProvider, billingInterval = "month" } = req.body || {};
+    if (!["ledger", "external", "demo"].includes(billingMode) ||
+        (billingMode === "ledger" ? streamingProvider !== undefined :
+            typeof streamingProvider !== "string" || !Object.hasOwn(streamingProviders, streamingProvider)) ||
+        !["month", "year"].includes(billingInterval)) {
+        return res.status(400).json({ message: "Choose a valid streaming service, billing mode, and billing interval." });
+    }
+    const plan = cleanPlan({
+        priceInPaise,
+        planName: billingMode === "external" || planName === undefined ? intervalLabel(billingInterval) : planName
+    });
+    const start = typeof currentPeriodStart === "string" ? new Date(currentPeriodStart) : null;
+    const end = typeof nextBillingDate === "string" ? new Date(nextBillingDate) : null;
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 80 ||
+        !plan || !start || !end || !(end > start)) {
+        return res.status(400).json({ message: "Enter a subscription name, price, and ordered billing dates." });
+    }
+    const subscription = await Subscription.create({
+        user: req.userId, name: name.trim(), ...plan, billingMode, streamingProvider, billingInterval,
+        currentPeriodStart: start, nextBillingDate: end
+    });
+    res.status(201).json({ subscription });
+});
 
 router.get("/", async (req, res) => {
     try {
@@ -146,16 +68,16 @@ router.get("/", async (req, res) => {
             });
         }
 
-        await ensureDemoSubscriptions(userId);
+
 
         const subscriptions = await Subscription.find({
-            user: userId
-        }).sort({ createdAt: 1 });
+            user: userId, deletedAt: null
+        }).sort({ createdAt: 1 }).select("+stripeCustomer +stripePaymentMethod");
 
         const monthlyTotalInPaise = subscriptions.reduce(
             (total, subscription) => {
-                return subscription.status === "active"
-                    ? total + subscription.priceInPaise
+                return subscription.status === "active" && subscription.billingMode !== "demo"
+                    ? total + Math.round(subscription.priceInPaise / (subscription.billingInterval === "year" ? 12 : 1))
                     : total;
             },
             0
@@ -170,8 +92,18 @@ router.get("/", async (req, res) => {
                 color: subscription.color,
                 icon: subscription.icon,
                 status: subscription.status,
+                billingMode: subscription.billingMode,
+                streamingProvider: subscription.streamingProvider,
+                billingInterval: subscription.billingInterval,
+                renewalReminders: subscription.renewalReminders,
+                autopayStatus: subscription.autopayStatus,
+                autoInvoice: subscription.autoInvoice,
+                retryCardLast4: subscription.retryCardLast4,
+                retryCardReady: Boolean(subscription.stripeCustomer && subscription.stripePaymentMethod),
+                renewalCheckIns: subscription.renewalCheckIns,
                 currentPeriodStart: subscription.currentPeriodStart,
                 nextBillingDate: subscription.nextBillingDate,
+                nextRenewalPeriodEnd: subscription.nextBillingDate && followingBillingDate(subscription.nextBillingDate, subscription.billingInterval),
                 billingHistory: subscription.billingHistory
             })),
             monthlyTotalInPaise
@@ -183,6 +115,104 @@ router.get("/", async (req, res) => {
             message: "Unable to load subscriptions."
         });
     }
+});
+
+router.patch("/:id/automatic-invoices", async (req, res) => {
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || typeof req.body?.enabled !== "boolean") return res.sendStatus(400);
+    const result = await Subscription.updateOne({ _id: req.params.id, user: getUserId(req),
+        billingMode: "ledger", deletedAt: null, status: "active", nextBillingDate: { $type: "date" }
+    }, { $set: { autoInvoice: req.body.enabled } });
+    if (!result.matchedCount) return res.sendStatus(404);
+    res.json({ enabled: req.body.enabled });
+});
+
+router.patch("/:id/autopay", async (req, res) => {
+    const status = req.body?.status;
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || !["unknown", "on", "off"].includes(status)) {
+        return res.status(400).json({ message: "Choose On, Off, or Not sure for AutoPay." });
+    }
+    const result = await Subscription.updateOne({
+        _id: req.params.id, user: req.userId, billingMode: "external", status: { $ne: "canceled" }, deletedAt: null
+    }, { $set: { autopayStatus: status } });
+    if (!result.matchedCount) return res.status(404).json({ message: "Tracked subscription not found." });
+    res.json({ status });
+});
+
+router.patch("/:id/renewal-reminders", async (req, res) => {
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || typeof req.body?.enabled !== "boolean") {
+        return res.status(400).json({ message: "Choose a valid subscription and reminder preference." });
+    }
+    const result = await Subscription.updateOne({
+        _id: req.params.id, user: req.userId, billingMode: { $in: ["external", "demo"] }, status: { $ne: "canceled" }
+    }, { $set: { renewalReminders: req.body.enabled } });
+    if (!result.matchedCount) return res.status(404).json({ message: "Subscription not found." });
+    res.json({ enabled: req.body.enabled });
+});
+
+router.delete("/:id", async (req, res) => {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+        return res.status(400).json({ message: "Invalid subscription ID." });
+    }
+    const owned = { _id: req.params.id, user: req.userId, deletedAt: null };
+    const result = await Subscription.updateOne({ ...owned, status: "canceled" }, {
+        $set: { deletedAt: new Date(), renewalReminders: false }
+    });
+    if (result.matchedCount) return res.sendStatus(204);
+    if (await Subscription.exists(owned)) {
+        return res.status(409).json({ message: "Cancel the subscription before deleting it." });
+    }
+    return res.status(404).json({ message: "Subscription not found." });
+});
+
+function isDateOnly(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value);
+    return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+function nextRenewalDate(value, interval, direction = 1) {
+    const [year, month, day] = value.split("-").map(Number);
+    const renewalMonth = month - 1 + direction * (interval === "year" ? 12 : 1);
+    const lastDay = new Date(Date.UTC(year, renewalMonth + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(year, renewalMonth, Math.min(day, lastDay)));
+}
+
+router.post("/:id/renewal-check-ins", async (req, res) => {
+    const { dueOn, response, paidOn, billingInterval } = req.body || {};
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || !isDateOnly(dueOn) || !["paid", "unpaid"].includes(response)) {
+        return res.status(400).json({ message: "Choose a valid renewal and payment response." });
+    }
+    const now = new Date();
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+    const paid = response === "paid";
+    if (paid && (!isDateOnly(paidOn) || paidOn < dueOn || paidOn > today)) {
+        return res.status(400).json({ message: "Enter a payment date from the billing date through today." });
+    }
+    if (paid && paidOn > dueOn && !["month", "year"].includes(billingInterval)) {
+        return res.status(400).json({ message: "Choose monthly or yearly billing for the new period." });
+    }
+    const owned = { _id: req.params.id, user: req.userId, billingMode: "external", status: { $ne: "canceled" } };
+    const subscription = await Subscription.findOne(owned).select("nextBillingDate billingInterval");
+    if (!subscription) return res.status(404).json({ message: "Tracked subscription not found." });
+    if (!subscription.nextBillingDate || subscription.nextBillingDate.toISOString().slice(0, 10) !== dueOn) {
+        return res.status(409).json({ message: "This renewal has changed. Refresh the subscription and try again." });
+    }
+    const interval = paidOn === dueOn ? subscription.billingInterval : billingInterval;
+    const checkIn = { dueOn, response, ...(paid && { paidOn }), recordedAt: now };
+    const result = await Subscription.updateOne({
+        ...owned, nextBillingDate: subscription.nextBillingDate,
+        renewalCheckIns: { $not: { $elemMatch: { dueOn, response } } }
+    }, {
+        $push: { renewalCheckIns: checkIn },
+        ...(paid && { $set: {
+            currentPeriodStart: new Date(paidOn),
+            nextBillingDate: nextRenewalDate(paidOn, interval),
+            billingInterval: interval,
+            planName: intervalLabel(interval)
+        } })
+    }, { runValidators: true });
+    if (!result.modifiedCount) return res.status(409).json({ message: "This response was already recorded or the renewal changed." });
+    res.status(201).json({ checkIn });
 });
 
 router.get("/:id/plans", async (req, res) => {
@@ -211,7 +241,7 @@ router.get("/:id/plans", async (req, res) => {
             subscriptionId: subscription._id.toString(),
             currentPlan: subscription.planName,
             currentPriceInPaise: subscription.priceInPaise,
-            plans: planCatalog[subscription.name] || []
+            plans: subscription.availablePlans
         });
     } catch (error) {
         console.error("Plan catalog error:", error.message);
@@ -222,258 +252,118 @@ router.get("/:id/plans", async (req, res) => {
     }
 });
 
+router.put("/:id/plans", async (req, res) => {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+        return res.status(400).json({ message: "Invalid subscription ID." });
+    }
+    const rows = req.body?.plans;
+    if (!Array.isArray(rows) || rows.length > 20) {
+        return res.status(400).json({ message: "Provide up to 20 alternative plans." });
+    }
+    const plans = rows.map(cleanPlan);
+    if (plans.some(plan => !plan) || new Set(plans.map(plan => plan.planName)).size !== plans.length) {
+        return res.status(400).json({ message: "Each alternative needs a unique name and valid price." });
+    }
+    const result = await Subscription.updateOne({
+        _id: req.params.id, user: req.userId
+    }, { $set: { availablePlans: plans } });
+    if (!result.matchedCount) return res.status(404).json({ message: "Subscription not found." });
+    res.json({ plans });
+});
+
 router.post("/:id/change-plan", async (req, res) => {
-    let createdInvoiceId = null;
-    let createdHistoryId = null;
-    let originalSubscription = null;
+    const { id } = req.params;
+    const { planName } = req.body || {};
+    if (!mongoose.isObjectIdOrHexString(id)) {
+        return res.status(400).json({ message: "Invalid subscription ID." });
+    }
+    if (typeof planName !== "string" || !planName.trim()) {
+        return res.status(400).json({ message: "Choose a valid plan." });
+    }
 
-    try {
-        const userId = getUserId(req);
-
-        if (!mongoose.isValidObjectId(userId)) {
-            return res.status(401).json({
-                message: "Invalid user session."
-            });
+    const result = await mongoose.connection.transaction(async session => {
+        const subscription = await Subscription.findOne({ _id: id, user: req.userId }).session(session);
+        if (!subscription) return { status: 404, message: "Subscription not found." };
+        if (subscription.billingMode === "external") {
+            return { status: 400, message: "Manage plan changes with the streaming service." };
         }
-
-        if (!mongoose.isValidObjectId(req.params.id)) {
-            return res.status(400).json({
-                message: "Invalid subscription ID."
-            });
-        }
-
-        const { planName } = req.body;
-
-        if (typeof planName !== "string" || !planName.trim()) {
-            return res.status(400).json({
-                message: "Choose a valid plan."
-            });
-        }
-
-        const subscription = await Subscription.findOne({
-            _id: req.params.id,
-            user: userId
-        });
-
-        if (!subscription) {
-            return res.status(404).json({
-                message: "Subscription not found."
-            });
-        }
-
-        if (subscription.status !== "active") {
-            return res.status(400).json({
-                message: "Only active subscriptions can change plans."
-            });
-        }
-
-        const availablePlans = planCatalog[subscription.name] || [];
-
-        const selectedPlan = availablePlans.find(
-            plan => plan.planName === planName.trim()
-        );
-
-        if (!selectedPlan) {
-            return res.status(400).json({
-                message: "That plan is not available for this subscription."
-            });
-        }
-
-        if (selectedPlan.planName === subscription.planName) {
-            return res.status(400).json({
-                message: "You are already using this plan."
-            });
-        }
-
-        if (
-            !Number.isSafeInteger(subscription.priceInPaise) ||
-            !Number.isSafeInteger(selectedPlan.priceInPaise)
-        ) {
-            return res.status(400).json({
-                message: "Invalid subscription price."
-            });
+        if (subscription.status !== "active") return { status: 400, message: "Only active subscriptions can change plans." };
+        const selected = subscription.availablePlans.find(plan => plan.planName === planName.trim());
+        if (!selected) return { status: 400, message: "That plan is not available for this subscription." };
+        if (selected.planName === subscription.planName) return { status: 400, message: "You are already using this plan." };
+        if (![selected.priceInPaise, subscription.priceInPaise].every(Number.isSafeInteger)) {
+            return { status: 400, message: "Invalid subscription price." };
         }
 
         const now = new Date();
-        const DAY_MS = 24 * 60 * 60 * 1000;
-        const PERIOD_MS = 30 * DAY_MS;
-
-        let periodEnd = subscription.nextBillingDate
-            ? new Date(subscription.nextBillingDate)
-            : new Date(now.getTime() + PERIOD_MS);
-
-        if (Number.isNaN(periodEnd.getTime()) || periodEnd <= now) {
-            periodEnd = new Date(now.getTime() + PERIOD_MS);
-        }
-
-        let periodStart = subscription.currentPeriodStart
-            ? new Date(subscription.currentPeriodStart)
-            : new Date(periodEnd.getTime() - PERIOD_MS);
-
-        if (
-            Number.isNaN(periodStart.getTime()) ||
-            periodStart >= now ||
-            periodStart >= periodEnd
-        ) {
-            periodStart = new Date(periodEnd.getTime() - PERIOD_MS);
-        }
-
-        const totalPeriodMs = periodEnd.getTime() - periodStart.getTime();
-
-        const remainingMs = Math.max(
-            0,
-            Math.min(
-                periodEnd.getTime() - now.getTime(),
-                totalPeriodMs
-            )
-        );
-
-        const remainingFraction = totalPeriodMs > 0
-            ? remainingMs / totalPeriodMs
-            : 0;
-
-        const oldPrice = subscription.priceInPaise;
-        const newPrice = selectedPlan.priceInPaise;
-        const priceDifference = newPrice - oldPrice;
-
-        const adjustmentInPaise = Math.round(
-            Math.abs(priceDifference) * remainingFraction
-        );
-
-        const changeType = priceDifference > 0
-            ? "upgrade"
-            : "downgrade";
-
-        const adjustmentType = adjustmentInPaise === 0
-            ? "none"
-            : priceDifference > 0
-                ? "charge"
-                : "credit";
-
-        originalSubscription = {
-            planName: subscription.planName,
-            priceInPaise: subscription.priceInPaise,
-            currentPeriodStart: subscription.currentPeriodStart,
-            nextBillingDate: subscription.nextBillingDate
-        };
-
-        let prorationInvoice = null;
-
-        if (adjustmentType === "charge" && adjustmentInPaise > 0) {
-            prorationInvoice = await Invoice.create({
-                user: userId,
+        const day = 86400000;
+        const annual = subscription.billingInterval === "year";
+        const periodEnd = subscription.nextBillingDate > now ? subscription.nextBillingDate : annual
+            ? nextRenewalDate(now.toISOString().slice(0, 10), "year") : new Date(+now + 30 * day);
+        const start = subscription.currentPeriodStart;
+        const periodStart = start && start < now && start < periodEnd ? start : annual
+            ? nextRenewalDate(periodEnd.toISOString().slice(0, 10), "year", -1) : new Date(+periodEnd - 30 * day);
+        const remainingFraction = Math.min(1, (periodEnd - now) / (periodEnd - periodStart));
+        const difference = selected.priceInPaise - subscription.priceInPaise;
+        const adjustmentInPaise = Math.round(Math.abs(difference) * remainingFraction);
+        const changeType = difference > 0 ? "upgrade" : difference < 0 ? "downgrade" : "unchanged";
+        const adjustmentType = adjustmentInPaise === 0 ? "none" : difference > 0 ? "charge" : "credit";
+        let invoice;
+        if (adjustmentType === "charge") {
+            [invoice] = await Invoice.create([{
+                user: req.userId,
                 subscription: subscription._id,
-                description:
-                    `Proration - ${subscription.name}: ` +
-                    `${subscription.planName} to ${selectedPlan.planName}`,
+                description: (subscription.billingMode === "demo" ? "Sandbox demo · " : "") +
+                    "Proration - " + subscription.name + ": " + subscription.planName + " to " + selected.planName,
                 amountInPaise: adjustmentInPaise,
-                currency: "INR",
                 billingPeriodStart: now,
                 billingPeriodEnd: periodEnd,
-                dueDate: new Date(now.getTime() + 7 * DAY_MS),
+                dueDate: new Date(+now + 7 * day),
                 status: "open"
-            });
-
-            createdInvoiceId = prorationInvoice._id;
+            }], { session });
         }
-
-        const history = new PlanChange({
-            user: userId,
+        const [history] = await PlanChange.create([{
+            user: req.userId,
             subscription: subscription._id,
             oldPlanName: subscription.planName,
-            newPlanName: selectedPlan.planName,
-            oldPriceInPaise: oldPrice,
-            newPriceInPaise: newPrice,
+            newPlanName: selected.planName,
+            oldPriceInPaise: subscription.priceInPaise,
+            newPriceInPaise: selected.priceInPaise,
             changeType,
             adjustmentType,
             adjustmentInPaise,
-            prorationInvoice: prorationInvoice
-                ? prorationInvoice._id
-                : null,
+            prorationInvoice: invoice?._id || null,
             remainingFraction,
             periodStart,
             periodEnd
-        });
+        }], { session });
 
-        await history.save();
-        createdHistoryId = history._id;
-
-        subscription.planName = selectedPlan.planName;
-        subscription.priceInPaise = selectedPlan.priceInPaise;
+        subscription.planName = selected.planName;
+        subscription.priceInPaise = selected.priceInPaise;
         subscription.currentPeriodStart = periodStart;
         subscription.nextBillingDate = periodEnd;
+        await subscription.save({ session });
 
-        await subscription.save();
-
-        return res.json({
+        return {
             message: "Plan changed successfully.",
             subscription: {
-                id: subscription._id.toString(),
-                name: subscription.name,
-                planName: subscription.planName,
-                priceInPaise: subscription.priceInPaise,
-                currentPeriodStart: subscription.currentPeriodStart,
-                nextBillingDate: subscription.nextBillingDate
+                id: subscription.id, name: subscription.name, planName: subscription.planName,
+                priceInPaise: subscription.priceInPaise, currentPeriodStart: periodStart, nextBillingDate: periodEnd
             },
             planChange: {
-                id: history._id.toString(),
-                oldPlanName: history.oldPlanName,
-                newPlanName: history.newPlanName,
-                changeType: history.changeType,
-                adjustmentType: history.adjustmentType,
-                adjustmentInPaise: history.adjustmentInPaise,
-                prorationInvoiceId: prorationInvoice
-                    ? prorationInvoice._id.toString()
-                    : null,
-                remainingFraction: history.remainingFraction,
-                periodStart: history.periodStart,
-                periodEnd: history.periodEnd
+                id: history.id, oldPlanName: history.oldPlanName, newPlanName: history.newPlanName,
+                changeType, adjustmentType, adjustmentInPaise, prorationInvoiceId: invoice?.id || null,
+                remainingFraction, periodStart, periodEnd
             },
-            invoice: prorationInvoice
-                ? {
-                    id: prorationInvoice._id.toString(),
-                    description: prorationInvoice.description,
-                    amountInPaise: prorationInvoice.amountInPaise,
-                    status: prorationInvoice.status,
-                    dueDate: prorationInvoice.dueDate
-                }
-                : null,
-            note: "Upgrade charges create an open proration invoice. Downgrade credits are recorded in history only. No real payment or refund was processed."
-        });
-    } catch (error) {
-        console.error("Plan change error:", error.message);
-
-        try {
-            if (createdHistoryId) {
-                await PlanChange.deleteOne({ _id: createdHistoryId });
-            }
-
-            if (createdInvoiceId) {
-                await Invoice.deleteOne({ _id: createdInvoiceId });
-            }
-
-            if (originalSubscription) {
-                await Subscription.updateOne(
-                    {
-                        _id: req.params.id,
-                        user: getUserId(req)
-                    },
-                    {
-                        $set: originalSubscription
-                    }
-                );
-            }
-        } catch (rollbackError) {
-            console.error(
-                "Plan change rollback error:",
-                rollbackError.message
-            );
-        }
-
-        return res.status(500).json({
-            message: "Unable to complete the plan change."
-        });
-    }
+            invoice: invoice ? {
+                id: invoice.id, description: invoice.description, amountInPaise: invoice.amountInPaise,
+                status: invoice.status, dueDate: invoice.dueDate
+            } : null,
+            note: "Upgrade charges create an open proration invoice. Downgrade credits are recorded in plan history."
+        };
+    });
+    if (result.status) return res.status(result.status).json({ message: result.message });
+    res.json(result);
 });
 
 router.get("/:id/changes", async (req, res) => {
