@@ -31,6 +31,8 @@ const userSchema = new mongoose.Schema(
             enum: ["user", "admin"],
             default: "user"
         },
+        welcomeEmailPending: Boolean,
+        welcomeEmailLeaseUntil: Date,
         loginChallenge: {
             type: new mongoose.Schema({
                 id: String,

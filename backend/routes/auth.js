@@ -7,7 +7,7 @@ const AuthThrottle = require("../models/AuthThrottle");
 const User = require("../models/User");
 const { authenticate } = require("../middleware/auth");
 const { publicUser, createAccount } = require("../services/accounts");
-const { sendEmail } = require("../services/email");
+const { emailConfigured, sendEmail } = require("../services/email");
 
 const router = express.Router();
 const otpMinutes = 5;
@@ -72,9 +72,22 @@ async function sendChallenge(res, user, id, code) {
 
 router.post("/register", rateLimit("registration", 10, 15, req => req.ip), async (req, res) => {
   const user = await createAccount(req.body);
-  const { status } = await sendEmail("welcome", user.email, { name: user.name }, `welcome/${user.id}`);
-  res.status(201).json({ message: "Account created. Sign in to continue.", welcomeEmail: status, user: publicUser(user) });
+  res.status(201).json({ message: "Account created. Sign in to continue.", user: publicUser(user) });
 });
+
+async function sendFirstSignInWelcome(user) {
+  if (!user.welcomeEmailPending || !emailConfigured()) return;
+  const now = new Date();
+  const lease = new Date(+now + 60000);
+  const claimed = await User.updateOne({ _id: user._id, welcomeEmailPending: true, $or: [
+    { welcomeEmailLeaseUntil: { $exists: false } }, { welcomeEmailLeaseUntil: { $lte: now } }
+  ] }, { $set: { welcomeEmailLeaseUntil: lease } });
+  if (!claimed.modifiedCount) return;
+  const { status } = await sendEmail("welcome", user.email, { name: user.name }, `welcome/${user.id}`);
+  await User.updateOne({ _id: user._id, welcomeEmailLeaseUntil: lease }, {
+    $unset: { welcomeEmailLeaseUntil: 1, ...(status === "accepted" && { welcomeEmailPending: 1 }) }
+  });
+}
 
 router.post("/login",
   rateLimit("password-ip", 30, 15, req => req.ip),
@@ -156,6 +169,7 @@ router.post("/verify-otp", rateLimit("verify-ip", 50, 15, req => req.ip), async 
     subject: user.id, jwtid: session.id, expiresIn: sessionSeconds
   });
   res.json({ token, user: publicUser(user) });
+  await sendFirstSignInWelcome(user).catch(() => console.warn("Could not update first sign-in welcome status."));
 });
 
 router.get("/session", authenticate, (req, res) => res.json({ user: publicUser(req.user) }));

@@ -56,6 +56,20 @@ export default function TrackedRenewal({ subscription, action, busy }) {
         <button type="button" disabled={busy || unpaid} onClick={() => record({ response: "unpaid" })}>Not paid yet</button>
         <RenewalEmailButton subscription={subscription} action={action} busy={busy} />
       </div>
+      <label>AutoPay at your provider
+        <select disabled={busy} value={subscription.autopayStatus || "unknown"} onChange={event => {
+          const status = event.target.value;
+          action(async () => {
+            await request(endpoint + "/autopay", { method: "PATCH", data: { status } });
+            return "AutoPay preference saved.";
+          });
+        }}>
+          <option value="unknown">Not sure</option>
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <small>Update this if your provider’s setting changes. Renewal emails use this preference.</small>
       {dueOn > today && <p className="muted">You can record payment starting on the billing date.</p>}
       {paymentStep && <div className="actions" role="group" aria-label="Payment timing">
         <button type="button" disabled={busy} onClick={() => record({ response: "paid", paidOn: dueOn })}>

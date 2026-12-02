@@ -1,6 +1,3 @@
-const dns = require("node:dns");
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
-
 require("dotenv").config({
   path: require("path").join(__dirname, "..", ".env")
 });
@@ -11,14 +8,13 @@ const Payment = require("../models/Payment");
 const Subscription = require("../models/Subscription");
 const PlanChange = require("../models/PlanChange");
 
-const USER_ID = "6adedc2e3f672655fb393053";
-const SUBSCRIPTION_IDS = [
-  "6adf1187144d12f0133ab31b",
-  "6adf1187144d12f0133ab319"
-];
+const [USER_ID, ...SUBSCRIPTION_IDS] = process.argv.slice(2);
 
 async function main() {
   try {
+    if (!SUBSCRIPTION_IDS.length || ![USER_ID, ...SUBSCRIPTION_IDS].every(mongoose.isObjectIdOrHexString)) {
+      throw new Error("Usage: node backend/scripts/audit-billing.js <user-id> <subscription-id> [...]");
+    }
     await mongoose.connect(process.env.MONGODB_URI);
 
     for (const subscriptionId of SUBSCRIPTION_IDS) {

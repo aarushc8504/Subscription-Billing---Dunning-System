@@ -51,12 +51,10 @@ export default function Auth({ onSession }) {
     const post = (path, data) => request("/auth/" + path, { method: "POST", data, anonymous: true });
     action(async () => {
       if (step === "register") {
-        const result = await post("register", fields);
+        await post("register", fields);
         setEmail(fields.email);
         setStep("login");
-        setMessage(result.welcomeEmail === "accepted"
-          ? "Account created. The welcome email was accepted for delivery."
-          : "Account created. The welcome email could not be sent.");
+        setMessage("Account created. Sign in to get started.");
       } else if (step === "login") {
         const result = await post("login", fields);
         setEmail(fields.email);

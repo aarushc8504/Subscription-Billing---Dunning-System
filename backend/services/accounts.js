@@ -31,7 +31,7 @@ async function createAccount(body) {
   if (password !== confirmPassword) {
     throw Object.assign(new Error("Passwords must match."), { status: 400 });
   }
-  return User.create({ ...fields, password: await bcrypt.hash(password, 12), role: "user" });
+  return User.create({ ...fields, password: await bcrypt.hash(password, 12), role: "user", welcomeEmailPending: true });
 }
 
 module.exports = { publicUser, accountFields, createAccount };

@@ -1,10 +1,38 @@
 const nodemailer = require("nodemailer");
 
+function escapeHtml(text) {
+  const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  return text.replace(/[&<>"']/g, character => entities[character]);
+}
+
+function welcomeEmail({ name }) {
+  let dashboard = "";
+  if (process.env.PUBLIC_APP_URL) {
+    try {
+      const url = new URL("/dashboard", process.env.PUBLIC_APP_URL);
+      if (url.protocol === "https:" && url.hostname !== "localhost") dashboard = url.href;
+    } catch {
+      // The welcome email can still be sent without a public dashboard URL.
+    }
+  }
+  const greeting = `Hi ${name},`;
+  const intro = "Welcome to Ledger. Your account is ready, and you’ve verified your email.";
+  const next = "Start by adding a subscription. Ledger brings your upcoming renewals, invoices, and payment history into one place.";
+  const text = [greeting, intro, next, dashboard && "Open Ledger: " + dashboard, "The Ledger team"].filter(Boolean).join("\n\n");
+  const link = dashboard ? `<p style="margin:28px 0"><a href="${escapeHtml(dashboard)}" style="display:inline-block;background:#315641;color:#fff;padding:12px 18px;border-radius:6px;text-decoration:none;font-weight:bold">Open Ledger</a></p>` : "";
+  return { subject: "Welcome to Ledger", text, html: `
+    <div style="background:#f5f4ee;padding:24px 12px;color:#26352b;font:16px/1.6 Arial,sans-serif">
+      <div style="max-width:540px;margin:0 auto;background:#fff;border:1px solid #dce1d9;border-radius:12px;padding:28px">
+        <p style="color:#315641;font-weight:bold;margin:0">LEDGER</p>
+        <h1 style="font:32px/1.15 Georgia,serif;margin:12px 0 20px">Welcome to Ledger</h1>
+        <p>${escapeHtml(greeting)}</p><p>${intro}</p><p>${next}</p>
+        ${link}<p style="margin:24px 0 0">The Ledger team</p>
+      </div>
+    </div>` };
+}
+
 const templates = {
-  welcome: ({ name }) => ({
-    subject: "Welcome to Ledger",
-    text: `Hi ${name},\n\nYour Ledger account is ready. Sign in to manage subscriptions and invoices.`
-  }),
+  welcome: welcomeEmail,
   otp: ({ code, minutes }) => ({
     subject: "Your Ledger sign-in code",
     text: `Your sign-in code is ${code}. It expires in ${minutes} minutes and can only be used once.\n\nIf you did not request it, ignore this email.`

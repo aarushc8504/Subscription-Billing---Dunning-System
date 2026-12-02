@@ -1,6 +1,3 @@
-const dns = require("node:dns");
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
-
 require("dotenv").config({
   path: require("path").join(__dirname, "..", ".env")
 });
@@ -9,12 +6,13 @@ const mongoose = require("mongoose");
 const Subscription = require("../models/Subscription");
 const Invoice = require("../models/Invoice");
 
-const USER_ID = "6adedc2e3f672655fb393053";
-const SUBSCRIPTION_ID = "6adf1187144d12f0133ab319";
-const INVOICE_ID = "6adf6755fa00825c2c53ef03";
+const [USER_ID, SUBSCRIPTION_ID, INVOICE_ID] = process.argv.slice(2);
 
 async function main() {
   try {
+    if (![USER_ID, SUBSCRIPTION_ID, INVOICE_ID].every(mongoose.isObjectIdOrHexString)) {
+      throw new Error("Usage: node backend/scripts/repair-billing-dates.js <user-id> <subscription-id> <invoice-id>");
+    }
     if (!process.env.MONGODB_URI) {
       throw new Error("MONGODB_URI is missing.");
     }
@@ -39,7 +37,7 @@ async function main() {
     });
 
     if (!subscription) {
-      throw new Error("YouTube Premium subscription not found.");
+      throw new Error("Subscription not found.");
     }
 
     if (subscription.status !== "active") {
@@ -57,16 +55,18 @@ async function main() {
       );
     }
 
-    const periodStart = new Date(invoice.paidAt);
-    const nextBillingDate = new Date(periodStart);
-    nextBillingDate.setDate(nextBillingDate.getDate() + 30);
+    const periodStart = invoice.billingPeriodStart;
+    const nextBillingDate = invoice.billingPeriodEnd;
+    if (!periodStart || !nextBillingDate || !(nextBillingDate > periodStart)) {
+      throw new Error("The invoice has no valid billing dates.");
+    }
 
     subscription.currentPeriodStart = periodStart;
     subscription.nextBillingDate = nextBillingDate;
 
     await subscription.save();
 
-    console.log("YouTube Premium billing dates repaired.");
+    console.log("Subscription billing dates repaired.");
     console.log({
       name: subscription.name,
       status: subscription.status,

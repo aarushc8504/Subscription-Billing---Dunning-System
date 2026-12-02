@@ -5,6 +5,7 @@ const Subscription = require("../models/Subscription");
 const User = require("../models/User");
 const { emailConfigured, sendEmail } = require("./email");
 const { paymentRisk } = require("./payment-risk");
+const streamingProviders = require("../../shared/streaming-providers.json");
 
 const defaultTemplates = {
   renewalSubject: "Upcoming Ledger renewal",
@@ -46,6 +47,18 @@ function adviceFor(type, prediction, sandbox = false) {
   return type === "renewal" ? "Review your billing details when convenient." : "Review your payment details before trying again.";
 }
 
+function trackedRenewalAdvice(subscription) {
+  const provider = streamingProviders[subscription.streamingProvider];
+  const review = "Review the subscription or AutoPay mandate before the renewal date if you don’t want it to renew.";
+  const message = subscription.autopayStatus === "on"
+    ? "You marked AutoPay as on. Your provider may charge you automatically. " + review
+    : subscription.autopayStatus === "off"
+      ? "You marked AutoPay as off. If you want to renew, check the amount and pay through your provider."
+      : "Check whether AutoPay is on. If it is, your provider may charge you automatically. " + review;
+  return [message, provider && `Provider account or billing help: ${provider.billingUrl}`,
+    "After payment, record it in Ledger."].filter(Boolean).join("\n\n");
+}
+
 async function processNotice(type, id, subscription, amountInPaise, date, templates, sandbox = false) {
   const user = await User.findById(subscription.user);
   if (!user) return;
@@ -66,7 +79,7 @@ async function processNotice(type, id, subscription, amountInPaise, date, templa
   const fields = {
     name: user.name, subscription: subscription.name, amount: money.format(amountInPaise / 100),
     date: date.toISOString().slice(0, 10),
-    advice: tracked && type === "renewal" ? "Check your provider’s billing page and record the payment in Ledger." : adviceFor(type, prediction, sandbox)
+    advice: tracked && type === "renewal" ? trackedRenewalAdvice(subscription) : adviceFor(type, prediction, sandbox)
   };
   const result = await sendEmail(type, user.email, {
     subject: (sandbox ? "[Sandbox] " : "") + render(templates[type + "Subject"], fields),
@@ -111,4 +124,4 @@ async function processBillingNotices(now = new Date()) {
   }
 }
 
-module.exports = { defaultTemplates, validateTemplates, render, adviceFor, processBillingNotices };
+module.exports = { defaultTemplates, validateTemplates, render, adviceFor, trackedRenewalAdvice, processBillingNotices };

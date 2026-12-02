@@ -1,6 +1,3 @@
-const dns = require("node:dns");
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
-
 require("dotenv").config({
   path: require("path").join(__dirname, "..", ".env")
 });
@@ -9,11 +6,13 @@ const mongoose = require("mongoose");
 const Invoice = require("../models/Invoice");
 const Subscription = require("../models/Subscription");
 
-const SUBSCRIPTION_ID = "6adf1187144d12f0133ab319";
-const INVOICE_ID = "6adf6755fa00825c2c53ef03";
+const [SUBSCRIPTION_ID, INVOICE_ID] = process.argv.slice(2);
 
 async function main() {
   try {
+    if (![SUBSCRIPTION_ID, INVOICE_ID].every(mongoose.isObjectIdOrHexString)) {
+      throw new Error("Usage: node backend/scripts/reactivate-recovered-subscription.js <subscription-id> <invoice-id>");
+    }
     if (!process.env.MONGODB_URI) {
       throw new Error("MONGODB_URI is missing from backend/.env");
     }
@@ -34,9 +33,7 @@ async function main() {
       return;
     }
 
-    const subscription = await Subscription.findById(
-      SUBSCRIPTION_ID
-    );
+    const subscription = await Subscription.findOne({ _id: SUBSCRIPTION_ID, user: invoice.user });
 
     if (!subscription) {
       console.log("Subscription not found.");
