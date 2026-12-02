@@ -1,0 +1,16 @@
+{
+  "netflix": { "name": "Netflix", "billingUrl": "https://www.netflix.com/YourAccount" },
+  "prime-video": { "name": "Prime Video", "billingUrl": "https://www.primevideo.com/settings" },
+  "youtube-premium": { "name": "YouTube Premium", "billingUrl": "https://www.youtube.com/paid_memberships" },
+  "spotify": { "name": "Spotify", "billingUrl": "https://www.spotify.com/account/overview/" },
+  "jiohotstar": { "name": "JioHotstar", "billingUrl": "https://www.hotstar.com/in", "billingLabel": "Open JioHotstar", "billingHint": "Open My Space on JioHotstar to see your subscription." },
+  "sonyliv": { "name": "SonyLIV", "billingUrl": "https://help.sonyliv.com/categories/cat-subscription/articles/where-can-i-see-my-billing-history", "billingHelp": true },
+  "zee5": { "name": "ZEE5", "billingUrl": "https://www.zee5.com/myaccount" },
+  "crunchyroll": { "name": "Crunchyroll", "billingUrl": "https://www.crunchyroll.com/account/membership" },
+  "apple-music": { "name": "Apple Music", "billingUrl": "https://apps.apple.com/account/subscriptions" },
+  "apple-tv": { "name": "Apple TV+", "billingUrl": "https://apps.apple.com/account/subscriptions" },
+  "google-one": { "name": "Google One", "billingUrl": "https://one.google.com/settings" },
+  "microsoft-365": { "name": "Microsoft 365", "billingUrl": "https://account.microsoft.com/services" },
+  "canva": { "name": "Canva Pro", "billingUrl": "https://www.canva.com/settings/billing-and-plans" },
+  "adobe": { "name": "Adobe Creative Cloud", "billingUrl": "https://account.adobe.com/plans" }
+}
