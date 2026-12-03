@@ -4,24 +4,53 @@ import Auth from "./Auth";
 import Dashboard from "./Dashboard";
 import Admin from "./Admin";
 import Profile from "./Profile";
+import Footer from "./Footer";
 import { hasSession, request, setSession } from "./api";
 import "./styles.css";
 
 function Landing() {
   return <>
-    <header className="topbar"><a className="wordmark" href="/">Ledger</a><a className="button" href="/login">Sign in</a></header>
+    <header className="topbar" id="top" tabIndex={-1}><a className="wordmark" href="/">Ledger</a><a className="button" href="/login">Sign in</a></header>
     <main className="wrap landing">
       <div className="landing-copy">
         <h1>Subscription billing, from invoice to recovery.</h1>
         <p>Manage subscriptions, generate invoices, and keep track of failed payments and scheduled retries.</p>
         <a href="/login" className="button primary">Open Ledger</a>
       </div>
-      <section className="landing-details" aria-label="Ledger features">
+      <section className="landing-details" id="features" aria-label="Ledger features" tabIndex={-1}>
         <div><h2>Subscriptions</h2><p>Track plans, prices, and renewal dates in one place.</p></div>
         <div><h2>Billing history</h2><p>Review invoices and recorded payment attempts.</p></div>
         <div><h2>Payment recovery</h2><p>See what failed, when retries are due, and which invoices recovered.</p></div>
       </section>
+      <div className="landing-information">
+        <section id="about" aria-labelledby="about-heading" tabIndex={-1}>
+          <h2 id="about-heading">About us</h2>
+          <p>We built Ledger as a college project to make recurring bills easier to manage. It brings upcoming renewals, invoices, and payment history into one workspace, so you can see what’s due, what’s paid, and what needs attention.</p>
+          <p>Track subscriptions you already pay for and set renewal reminders. For subscriptions managed in Ledger, you can generate invoices and follow failed payments through scheduled retries and recovery.</p>
+          <p>When verified payment history supports a prediction, Ledger shows the factors that raise or lower the estimated risk of the next payment failing.</p>
+        </section>
+        <section id="how-it-works" aria-labelledby="how-it-works-heading" tabIndex={-1}>
+          <h2 id="how-it-works-heading">How it works</h2>
+          <ol>
+            <li>Add a subscription and set its plan and billing dates.</li>
+            <li>Track the renewal or generate an invoice for a subscription managed in Ledger.</li>
+            <li>Review payment attempts and scheduled retries in your billing history.</li>
+          </ol>
+        </section>
+        <section className="landing-faq" id="faqs" aria-labelledby="faqs-heading" tabIndex={-1}>
+          <h2 id="faqs-heading">FAQs</h2>
+          <details>
+            <summary>Can Ledger pay for a subscription I already have?</summary>
+            <p>For external subscriptions, Ledger tracks renewal dates and records the payments you report. You pay through the provider directly.</p>
+          </details>
+          <details>
+            <summary>Do sandbox payments charge my card?</summary>
+            <p>Stripe sandbox payments simulate charges, failures, and retries using test cards. No real money moves.</p>
+          </details>
+        </section>
+      </div>
     </main>
+    <Footer />
   </>;
 }
 
