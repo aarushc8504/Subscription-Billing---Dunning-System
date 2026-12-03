@@ -66,6 +66,7 @@ const subscriptionSchema = new mongoose.Schema(
                 dueOn: { type: String, required: true },
                 response: { type: String, enum: ["paid", "unpaid"], required: true },
                 paidOn: String,
+                amountInPaise: { type: Number, min: 0, validate: Number.isSafeInteger },
                 recordedAt: { type: Date, required: true }
             }],
             default: []

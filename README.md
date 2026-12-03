@@ -44,6 +44,7 @@ The server creates model indexes before listening. Existing accounts can sign in
 | `PORT` | Express port. Defaults to 5000. |
 | `RESEND_API_KEY` | Resend credential with permission to send email. |
 | `EMAIL_FROM` | Sender address on a domain configured in Resend. A display name is optional. |
+| `CONTACT_RECIPIENT` | Optional override for the server-side recipient of contact form messages. Defaults to the public support email in `shared/public-site.json`. |
 | `EMAIL_PROVIDER` | Defaults to `resend`. Use `gmail-api` for Gmail over HTTPS or `gmail` for Gmail SMTP on a host that permits outbound SMTP. |
 | `GMAIL_SMTP_USER`, `GMAIL_APP_PASSWORD` | Gmail sender and Google-generated app password. Required when Gmail is selected. |
 | `GMAIL_API_USER` | Gmail address that authorizes and sends Ledger emails in `gmail-api` mode. |
@@ -57,6 +58,8 @@ The server creates model indexes before listening. Existing accounts can sign in
 | `MOCK_DUNNING_OUTCOME` | Optional development retry outcome, `success` or `failure`. |
 
 ## Email, authentication, and administration
+
+The public Contact Us page sends submissions to the Ledger team through the configured email provider. The form requires no sign-in. The provider remains the sender and the visitor’s email is the reply address.
 
 ### Gmail API on Render
 
@@ -104,6 +107,12 @@ Training uses the earliest 75% of eligible examples, and evaluation uses the lat
 
 When verified payment history is too sparse or the classifier fails the holdout check, Ledger shows a low-confidence estimate using a Beta(1,1) prior and the subscription's first-attempt successes and failures. Without verified outcomes for that subscription, the estimate is unavailable. Stripe sandbox history produces estimates labeled for test payments. Mock development transactions are excluded.
 
+## AI billing report
+
+Open **AI Reports** while signed in. Switch between calendar months and years in IST, and between real activity and Stripe sandbox activity. The report adds successful Stripe payments and amounts saved with paid external renewal check-ins. Older check-ins without a saved amount count as paid records. Rankings use billing frequency and recorded spending because Ledger does not receive streaming usage data.
+
+Payment outcomes count individual Stripe attempts, including retries. Card rankings use successful payments that have masked card metadata captured by Ledger. Historical records without those details remain unclassified. Outstanding amounts reflect unpaid invoices due in the selected period. The follow-up list covers overdue items and the next 30 days. The risk panel uses verified history through today, independently of the spending period, and labels early estimates separately from validated model results. Choose **Print / Save PDF** to export the selected report.
+
 ## REST API
 
 Authenticated endpoints require `Authorization: Bearer <JWT>`. Ownership checks apply to all account billing records. Admin endpoints also require the database account to have the administrator role.
@@ -112,6 +121,7 @@ Authenticated endpoints require `Authorization: Bearer <JWT>`. Ownership checks 
 | --- | --- |
 | `GET /api/health` | API and MongoDB connection status. |
 | `POST /api/auth/register` | Submit `name`, `email`, `password`, `confirmPassword`, and optional `phone`. Returns the account. |
+| `POST /api/contact` | Public endpoint. Submit `name`, `email`, `subject`, and `message`. Returns `202` on provider acceptance, `400` for invalid fields, `429` for rate limiting, or `503` if the provider cannot accept the email. |
 | `POST /api/auth/login` | Submit `email` and `password`. Returns the challenge ID and timing. |
 | `POST /api/auth/verify-otp` | Submit `challengeId` and six-digit `code` as text. Returns the JWT and user. |
 | `POST /api/auth/resend-otp` | Submit `challengeId`. Sends a replacement code if eligible. |
@@ -130,7 +140,8 @@ Authenticated endpoints require `Authorization: Bearer <JWT>`. Ownership checks 
 | `POST /api/payments/:invoiceId/confirm-checkout` | Recheck the signed-in owner's existing Stripe Checkout and record a confirmed successful sandbox payment if needed. |
 | `GET /api/dunning/status/:invoiceId` | Read the status, next attempt, and retry count. |
 | `POST /api/webhooks/stripe` | Accepts signed Stripe sandbox events and uses Stripe authentication in place of an account JWT. |
-| `GET /api/analytics`, `GET /api/analytics/subscriptions/:id/risk` | Account billing metrics and subscription risk. |
+| `GET /api/analytics`, `GET /api/analytics/subscriptions/:id/risk` | Account billing metrics and subscription risk. The risk endpoint accepts an optional `environment=live` or `environment=sandbox`. |
+| `GET /api/analytics/report` | Signed-in account’s report. Accepts `period=month` or `period=year`, `year`, `month` from 1 to 12, and `environment=live` or `environment=sandbox`. Defaults to the current IST month and real activity. |
 | `GET /api/admin/users`, `POST /api/admin/users` | List with optional `q`, `role`, and `page`, or create an ordinary account. |
 | `GET /api/admin/users/:id`, `PATCH /api/admin/users/:id`, `DELETE /api/admin/users/:id` | Inspect, update, or delete. Deletion accepts `confirmEmail`. |
 | `GET /api/admin/settings`, `PUT /api/admin/settings` | Read or set `retryDays` and the `templates` object. |

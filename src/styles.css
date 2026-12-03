@@ -110,21 +110,19 @@ dd { margin: 0; }
 .landing-copy p { max-width: 36rem; font-size: 1.15rem; color: var(--muted); margin: 1rem 0 1.4rem; }
 .landing-details { border-top: 1px solid var(--line); padding-top: 1.5rem; }
 .landing-details p { color: var(--muted); }
-.landing-information {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  gap: 1.75rem;
-  margin-top: 2.25rem;
-  padding-top: 1.75rem;
-  border-top: 1px solid var(--line);
-}
-.landing-information p, .landing-information li { color: var(--muted); }
-.landing-information ol { margin: 0; padding-inline-start: 1.3rem; }
-.landing-information li + li { margin-top: .35rem; }
+.public-page { min-height: 44vh; padding-top: clamp(2.5rem, 6vw, 5rem); }
+.public-page h1 { margin-bottom: 1.25rem; }
+.public-page p, .public-steps, .landing-faq { max-width: 64ch; }
+.public-page p, .public-steps { color: var(--muted); }
+.public-steps { padding-inline-start: 1.3rem; line-height: 1.6; }
+.public-steps li + li { margin-top: .55rem; }
 .landing-faq details { padding-block: .55rem; border-bottom: 1px solid var(--line); }
 .landing-faq summary { cursor: pointer; font-weight: 600; }
 .landing-faq details p { margin: .45rem 0 0; }
-.landing [id], .site-footer-contact { scroll-margin-top: 1rem; }
+.contact-form { max-width: 42rem; margin-top: 1.25rem; padding: clamp(1rem, 3vw, 1.65rem); }
+.contact-form fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.contact-form .notice, .contact-form .error { margin: 1rem 0 0; }
+.contact-form .error { color: var(--error); }
 .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 .dashboard-header {
   padding: clamp(1.1rem, 4vw, 2.3rem); margin-bottom: 1.25rem; border-radius: 1rem; color: #fff;

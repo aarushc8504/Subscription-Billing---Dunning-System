@@ -5,6 +5,7 @@ const Payment = require("../models/Payment");
 const Subscription = require("../models/Subscription");
 const { authenticate } = require("../middleware/auth");
 const { paymentRisk } = require("../services/payment-risk");
+const { reportPeriod, billingReport } = require("../services/billing-report");
 
 const router = express.Router();
 router.use(authenticate);
@@ -44,7 +45,17 @@ router.get("/", async (req, res) => {
   });
 });
 
+router.get("/report", async (req, res) => {
+  const period = reportPeriod(req.query);
+  if (!period) return res.status(400).json({ message: "Choose a valid report period and environment." });
+  res.json(await billingReport(req.userId, period));
+});
+
 router.get("/subscriptions/:id/risk", async (req, res) => {
+  const { environment } = req.query;
+  if (environment !== undefined && !["live", "sandbox"].includes(environment)) {
+    return res.status(400).json({ message: "Choose a valid payment environment." });
+  }
   if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ message: "Invalid subscription ID." });
   const subscription = await Subscription.findOne({ _id: req.params.id, user: req.userId });
   if (!subscription) return res.status(404).json({ message: "Subscription not found." });
@@ -52,7 +63,7 @@ router.get("/subscriptions/:id/risk", async (req, res) => {
     return res.json({ available: false, reason: "Payment history is managed by the streaming provider." });
   }
   if (subscription.status === "canceled") return res.json({ available: false, reason: "This subscription is canceled." });
-  res.json(await paymentRisk(subscription));
+  res.json(await paymentRisk(subscription, environment));
 });
 
 

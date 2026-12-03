@@ -1,6 +1,6 @@
 const Stripe = require("stripe");
 const mongoose = require("mongoose");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { coversSandboxRenewal } = require("./automatic-invoices");
 const Invoice = require("../models/Invoice");
 const Payment = require("../models/Payment");
@@ -136,6 +136,26 @@ async function createCheckout(user, id, saveCard) {
   return checkout.url;
 }
 
+async function cardSnapshot(intent) {
+  let charge = intent.latest_charge;
+  if (typeof charge === "string" && charge.startsWith("ch_")) {
+    try {
+      charge = await stripeClient().charges.retrieve(charge, { timeout: 3000, maxNetworkRetries: 0 });
+    } catch {
+      return {};
+    }
+  }
+  const card = charge?.payment_method_details?.card;
+  if (!/^\d{4}$/.test(card?.last4 || "")) return {};
+  const identity = card.fingerprint || intent.payment_method;
+  if (typeof identity !== "string" || !identity) return {};
+  return {
+    cardKey: createHash("sha256").update(identity).digest("hex"),
+    cardBrand: /^[a-z0-9_]+$/.test(card.brand || "") ? card.brand : "card",
+    cardLast4: card.last4
+  };
+}
+
 async function recordStripeEvent(event) {
   const intent = event.data?.object;
   const metadata = intent?.metadata;
@@ -150,6 +170,7 @@ async function recordStripeEvent(event) {
   const retry = metadata.kind === "retry";
   const occurredAt = new Date(event.created * 1000);
   const providerAttemptKey = success || retry ? `${intent.id}:${success ? "succeeded" : "failed"}` : event.id;
+  let cardDetails;
   try {
     return await mongoose.connection.transaction(async session => {
       if (await WebhookEvent.exists({ eventId: event.id }).session(session)) return false;
@@ -162,6 +183,7 @@ async function recordStripeEvent(event) {
           !(await User.exists({ _id: invoice.user }).session(session))) return false;
       if (await Payment.exists({ providerAttemptKey }).session(session)) return false;
 
+      if (success) cardDetails ??= await cardSnapshot(intent);
       await WebhookEvent.create([{
         eventId: event.id, provider: "stripe", type: event.type,
         invoice: invoice._id, status: "processed", processedAt: new Date()
@@ -171,6 +193,7 @@ async function recordStripeEvent(event) {
         environment: "sandbox", attemptKind: metadata.kind, occurredAt, currency: invoice.currency,
         amountInPaise: invoice.amountInPaise, status: success ? "succeeded" : "failed",
         paidAt: success ? occurredAt : null,
+        ...cardDetails,
         failureReason: success ? null : "The payment provider declined the attempt."
       }], { session });
 
@@ -198,7 +221,7 @@ async function recordStripeEvent(event) {
             typeof intent.customer === "string" && typeof intent.payment_method === "string") {
           subscription.stripeCustomer = intent.customer;
           subscription.stripePaymentMethod = intent.payment_method;
-          subscription.retryCardLast4 = intent.latest_charge?.payment_method_details?.card?.last4;
+          subscription.retryCardLast4 = cardDetails?.cardLast4 ?? intent.latest_charge?.payment_method_details?.card?.last4;
           await Invoice.updateMany({
             _id: { $ne: invoice._id }, user: invoice.user, subscription: invoice.subscription,
             paymentProvider: "stripe", dunningStatus: "awaiting_payment_method"

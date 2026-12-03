@@ -50,6 +50,9 @@ const paymentSchema = new mongoose.Schema(
     environment: { type: String, enum: ["sandbox", "live"] },
     attemptKind: { type: String, enum: ["checkout", "retry"] },
     providerAttemptKey: { type: String },
+    cardKey: { type: String, select: false },
+    cardBrand: String,
+    cardLast4: String,
     occurredAt: Date
   },
   { timestamps: true }

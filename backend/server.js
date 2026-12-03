@@ -9,6 +9,7 @@ const mongoose = require("mongoose");
 const cron = require("node-cron");
 
 const authRoutes = require("./routes/auth");
+const contactRoutes = require("./routes/contact");
 const adminRoutes = require("./routes/admin");
 const profileRoutes = require("./routes/profile");
 const subscriptionRoutes = require("./routes/subscriptions");
@@ -21,6 +22,7 @@ const analyticsRoutes = require("./routes/analytics");
 const { processBillingNotices } = require("./services/billing-notices");
 const { generateAutomaticInvoices } = require("./services/automatic-invoices");
 const { processDueRetries } = require("./services/dunning");
+const { pages: publicPages } = require("../shared/public-site.json");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -40,6 +42,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/contact", contactRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/profile", profileRoutes);
@@ -51,7 +54,7 @@ app.use("/api/webhooks", webhookRoutes);
 
 const frontend = require("node:path").join(__dirname, "../dist");
 app.use("/assets", express.static(require("node:path").join(frontend, "assets")));
-app.get(["/", "/login", "/profile", "/dashboard", "/admin", "/index.html", "/login.html", "/profile.html", "/dashboard.html"], (req, res, next) => {
+app.get([...Object.keys(publicPages), "/login", "/profile", "/dashboard", "/reports", "/admin", "/index.html", "/login.html", "/profile.html", "/dashboard.html"], (req, res, next) => {
   res.sendFile("index.html", { root: frontend }, error => {
     if (error?.code === "ENOENT") return res.status(503).send("Build the Ledger frontend with npm run build.");
     if (error) next(error);

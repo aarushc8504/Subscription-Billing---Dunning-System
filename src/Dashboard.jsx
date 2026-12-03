@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { currency, dateLabel, formFields, request, statusLabel, toPaise } from "./api";
 import streamingProviders from "../shared/streaming-providers.json";
 import ReceiptImport from "./ReceiptImport";
+import PaymentRiskResult from "./PaymentRisk";
 import TrackedRenewal, { daysUntilRenewal, RenewalEmailButton } from "./TrackedRenewal";
 import { billingTime, BillsCalendar, InvoiceActivity, NotificationHistory, SubscriptionTools } from "./BillingTools";
 
@@ -229,29 +230,6 @@ function Plans({ subscription, plans, changes, action, busy }) {
   </section>;
 }
 
-function RiskEstimate({ risk }) {
-  return <>
-    <p><Status value={risk.risk} /> <strong>{Math.round(risk.probability * 100)}%</strong> estimated probability</p>
-    {risk.factors.length > 0 && <ul className="plain-list">{risk.factors.map(factor =>
-      <li key={factor.feature}>{factor.feature} {factor.direction} the estimate.</li>)}</ul>}
-  </>;
-}
-
-function Risk({ risk }) {
-  return <section className="inset">
-    <h3>Payment failure risk</h3>
-    {!risk ? <p className="muted">Checking payment history…</p> : !risk.available ?
-      <p className="muted">Prediction unavailable. {risk.reason}</p> : <>
-        {risk.environment === "sandbox" && <p className="muted">Based on Stripe sandbox outcomes. Applies to test payments only.</p>}
-        {risk.method === "early_estimate" ? <>
-          <p><strong>{Math.round(risk.probability * 100)}%</strong> early estimate <span className="pill medium">Low confidence</span></p>
-          <p className="muted">{risk.history.failures} of {risk.history.invoices} verified first payment attempts failed. Later retries are excluded from this count.</p>
-          <small>Ledger uses a smoothed failure rate until payment history supports a validated model.</small>
-        </> : <RiskEstimate risk={risk} />}
-      </>}
-  </section>;
-}
-
 function InvoiceTable({ invoices, action, busy, stripeEnabled, payments, subscriptions, subscription }) {
   const [checkoutId, setCheckoutId] = useState("");
   if (!invoices.length) return <p className="muted">No invoices found.</p>;
@@ -310,7 +288,7 @@ export default function Dashboard() {
   const [base, setBase] = useState(null);
   const [detail, setDetail] = useState(null);
   const [risk, setRisk] = useState(null);
-  const [current, setCurrent] = useState("");
+  const [current, setCurrent] = useState(() => new URLSearchParams(window.location.search).get("subscription") || "");
   const [view, setView] = useState("subscriptions");
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
@@ -523,7 +501,10 @@ export default function Dashboard() {
             {detail?.id === current ? <InvoiceTable invoices={detail.invoices} action={action} busy={busy} stripeEnabled={stripeEnabled}
               payments={base.payments} subscription={subscription} /> :
               !detailError && <p role="status">Loading invoice history…</p>}
-            <Risk risk={risk?.id === current ? risk : null} />
+            <section className="inset">
+              <h3>Payment failure risk</h3>
+              <PaymentRiskResult risk={risk?.id === current ? risk : null} />
+            </section>
             </>}
           </section>}
         </div>}

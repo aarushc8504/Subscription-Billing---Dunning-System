@@ -1,30 +1,27 @@
 import "./footer.css";
+import publicSite from "../shared/public-site.json";
 
 const repository = "https://github.com/aarushc8504/Subscription-Billing---Dunning-System";
-const supportEmail = "1aarush.bansal@gmail.com";
+const supportEmail = publicSite.contactEmail;
 const linkedIn = "https://www.linkedin.com/in/aarush-bansal-a60547321/";
 
-const navigation = [
-  ["Home", "#top"],
-  ["About Us", "#about"],
-  ["Features", "#features"],
-  ["How It Works", "#how-it-works"],
-  ["Contact Us", "#contact"]
-];
+const navigation = Object.entries(publicSite.pages)
+  .filter(([href]) => href !== "/faqs")
+  .map(([href, label]) => [label, href]);
 
 const resources = [
   ["Documentation", `${repository}/blob/main/README.md`],
   ["User Guide", `${repository}/blob/main/README.md#billing-tools`],
-  ["FAQs", "#faqs"],
+  ["FAQs", "/faqs"],
   ["Help & Support", `${repository}/issues`],
   ["GitHub Repository", repository]
 ];
 
-function FooterLinks({ id, title, links }) {
+function FooterLinks({ id, title, links, path }) {
   return <nav aria-labelledby={id}>
     <h2 className="site-footer-label" id={id}>{title}</h2>
     <ul>
-      {links.map(([label, href]) => <li key={label}><a href={href}>{label}</a></li>)}
+      {links.map(([label, href]) => <li key={label}><a href={href} aria-current={href === path ? "page" : undefined}>{label}</a></li>)}
     </ul>
   </nav>;
 }
@@ -45,20 +42,20 @@ function FooterIcon({ name }) {
   </svg>;
 }
 
-export default function Footer() {
+export default function Footer({ path }) {
   return <footer className="site-footer">
     <div className="wrap site-footer-inner">
       <div className="site-footer-grid">
         <div className="site-footer-brand">
-          <a className="wordmark site-footer-wordmark" href="#top">
+          <a className="wordmark site-footer-wordmark" href="/">
             <span className="site-footer-mark"><FooterIcon name="ledger" /></span>
             Ledger
           </a>
           <p>Manage subscriptions, track invoices, and recover failed payments from one billing workspace.</p>
           <p className="site-footer-tagline">Know what’s due and what needs attention.</p>
         </div>
-        <FooterLinks id="footer-navigation" title="Quick navigation" links={navigation} />
-        <FooterLinks id="footer-resources" title="Resources" links={resources} />
+        <FooterLinks id="footer-navigation" title="Quick navigation" links={navigation} path={path} />
+        <FooterLinks id="footer-resources" title="Resources" links={resources} path={path} />
         <section className="site-footer-contact" id="contact" aria-labelledby="footer-contact" tabIndex={-1}>
           <h2 className="site-footer-label" id="footer-contact">Contact us</h2>
           <a className="site-footer-email" href={`mailto:${supportEmail}`}>{supportEmail}</a>

@@ -109,12 +109,13 @@ function predictRisk(rows, subscription, amount, environment) {
   };
 }
 
-async function paymentRisk(subscription) {
+async function paymentRisk(subscription, selectedEnvironment) {
   const filter = {
     user: subscription.user, provider: "stripe", attemptKind: "checkout",
     occurredAt: { $lte: new Date() }
   };
-  const environment = await Payment.exists({ ...filter, environment: "live" }) ? "live" : "sandbox";
+  const environment = selectedEnvironment ||
+    (await Payment.exists({ ...filter, environment: "live" }) ? "live" : "sandbox");
   const raw = await Payment.aggregate([
     { $match: { ...filter, user: new mongoose.Types.ObjectId(subscription.user), environment } },
     { $sort: { occurredAt: -1, _id: -1 } }, { $limit: 1200 },

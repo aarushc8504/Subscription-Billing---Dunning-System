@@ -1,11 +1,11 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const { createHmac, randomInt, randomUUID } = require("node:crypto");
+const { randomInt, randomUUID } = require("node:crypto");
 const AuthSession = require("../models/AuthSession");
-const AuthThrottle = require("../models/AuthThrottle");
 const User = require("../models/User");
 const { authenticate } = require("../middleware/auth");
+const { digest, rateLimit } = require("../middleware/rate-limit");
 const { publicUser, createAccount } = require("../services/accounts");
 const { emailConfigured, sendEmail } = require("../services/email");
 
@@ -17,31 +17,6 @@ const resendDelay = 60;
 const maxResends = 3;
 const sessionSeconds = 86400;
 const dummyHash = bcrypt.hashSync(randomUUID(), 12);
-
-function digest(value) {
-  return createHmac("sha256", process.env.JWT_SECRET).update(value).digest("hex");
-}
-
-function rateLimit(scope, max, minutes, key) {
-  return async (req, res, next) => {
-    const period = minutes * 60000;
-    const boundary = (Math.floor(Date.now() / period) + 1) * period;
-    const id = digest(JSON.stringify([scope, key(req), boundary]));
-    const update = { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(boundary) } };
-    let bucket;
-    try {
-      bucket = await AuthThrottle.findByIdAndUpdate(id, update, { upsert: true, returnDocument: "after" });
-    } catch (error) {
-      if (error.code !== 11000) throw error;
-      bucket = await AuthThrottle.findByIdAndUpdate(id, update, { returnDocument: "after" });
-    }
-    if (bucket.count > max) {
-      res.set("Retry-After", String(Math.max(1, Math.ceil((boundary - Date.now()) / 1000))));
-      return res.status(429).json({ message: "Too many attempts. Try again later." });
-    }
-    next();
-  };
-}
 
 function otpFields(id, now) {
   const code = String(randomInt(1000000)).padStart(6, "0");

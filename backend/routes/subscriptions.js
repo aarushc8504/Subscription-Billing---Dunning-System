@@ -192,15 +192,16 @@ router.post("/:id/renewal-check-ins", async (req, res) => {
         return res.status(400).json({ message: "Choose monthly or yearly billing for the new period." });
     }
     const owned = { _id: req.params.id, user: req.userId, billingMode: "external", status: { $ne: "canceled" } };
-    const subscription = await Subscription.findOne(owned).select("nextBillingDate billingInterval");
+    const subscription = await Subscription.findOne(owned).select("nextBillingDate billingInterval priceInPaise");
     if (!subscription) return res.status(404).json({ message: "Tracked subscription not found." });
     if (!subscription.nextBillingDate || subscription.nextBillingDate.toISOString().slice(0, 10) !== dueOn) {
         return res.status(409).json({ message: "This renewal has changed. Refresh the subscription and try again." });
     }
     const interval = paidOn === dueOn ? subscription.billingInterval : billingInterval;
-    const checkIn = { dueOn, response, ...(paid && { paidOn }), recordedAt: now };
+    const checkIn = { dueOn, response, ...(paid && { paidOn, amountInPaise: subscription.priceInPaise }), recordedAt: now };
     const result = await Subscription.updateOne({
         ...owned, nextBillingDate: subscription.nextBillingDate,
+        ...(paid && { priceInPaise: subscription.priceInPaise }),
         renewalCheckIns: { $not: { $elemMatch: { dueOn, response } } }
     }, {
         $push: { renewalCheckIns: checkIn },

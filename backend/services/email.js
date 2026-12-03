@@ -109,9 +109,10 @@ async function sendEmail(type, to, fields, key) {
     }
     const headers = { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" };
     if (key) headers["Idempotency-Key"] = key;
+    const { replyTo, ...resendMessage } = message;
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST", headers, signal: AbortSignal.timeout(8000),
-      body: JSON.stringify({ from: EMAIL_FROM, to: [to], ...message })
+      body: JSON.stringify({ from: EMAIL_FROM, to: [to], ...resendMessage, ...(replyTo && { reply_to: replyTo }) })
     });
     const result = response.ok && await response.json();
     if (typeof result?.id !== "string") {

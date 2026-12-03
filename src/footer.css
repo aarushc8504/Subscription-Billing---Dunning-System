@@ -69,6 +69,7 @@ html:has(.site-footer) { scroll-behavior: smooth; }
   transition: color 150ms ease;
 }
 .site-footer nav a:hover,
+.site-footer nav a[aria-current="page"],
 .site-footer nav a:focus-visible { color: var(--footer-ink); text-decoration: underline; }
 
 .site-footer .site-footer-email {

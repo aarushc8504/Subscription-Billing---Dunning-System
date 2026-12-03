@@ -1,0 +1,11 @@
+{
+  "contactEmail": "1aarush.bansal@gmail.com",
+  "pages": {
+    "/": "Home",
+    "/about": "About Us",
+    "/features": "Features",
+    "/how-it-works": "How It Works",
+    "/contact": "Contact Us",
+    "/faqs": "FAQs"
+  }
+}
