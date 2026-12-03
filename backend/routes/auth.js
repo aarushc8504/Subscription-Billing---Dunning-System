@@ -1,12 +1,14 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 const { randomInt, randomUUID } = require("node:crypto");
 const AuthSession = require("../models/AuthSession");
+const PendingRegistration = require("../models/PendingRegistration");
 const User = require("../models/User");
 const { authenticate } = require("../middleware/auth");
 const { digest, rateLimit } = require("../middleware/rate-limit");
-const { publicUser, createAccount } = require("../services/accounts");
+const { publicUser, accountCredentials } = require("../services/accounts");
 const { emailConfigured, sendEmail } = require("../services/email");
 
 const router = express.Router();
@@ -18,17 +20,22 @@ const maxResends = 3;
 const sessionSeconds = 86400;
 const dummyHash = bcrypt.hashSync(randomUUID(), 12);
 
-function otpFields(id, now) {
+function codeFields(scope, id, now) {
   const code = String(randomInt(1000000)).padStart(6, "0");
   return {
     code,
     fields: {
-      "loginChallenge.digest": digest(`otp:${id}:${code}`),
-      "loginChallenge.expiresAt": new Date(now.getTime() + otpMinutes * 60000),
-      "loginChallenge.resendAfter": new Date(now.getTime() + resendDelay * 1000),
-      "loginChallenge.ready": false
+      digest: digest(`${scope}:${id}:${code}`),
+      expiresAt: new Date(now.getTime() + otpMinutes * 60000),
+      resendAfter: new Date(now.getTime() + resendDelay * 1000),
+      ready: false
     }
   };
+}
+
+function otpFields(id, now) {
+  const { code, fields } = codeFields("otp", id, now);
+  return { code, fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => ["loginChallenge." + key, value])) };
 }
 
 async function sendChallenge(res, user, id, code) {
@@ -45,9 +52,35 @@ async function sendChallenge(res, user, id, code) {
   return res.json({ challengeId: id, expiresIn: otpMinutes * 60, resendAfter: resendDelay });
 }
 
-router.post("/register", rateLimit("registration", 10, 15, req => req.ip), async (req, res) => {
-  const user = await createAccount(req.body);
-  res.status(201).json({ message: "Account created. Sign in to continue.", user: publicUser(user) });
+async function sendRegistrationCode(res, pending, code, hash) {
+  const result = await sendEmail("registrationOtp", pending._id, { code, minutes: otpMinutes });
+  const challengeId = pending.challengeId;
+  if (result.status !== "accepted") {
+    return res.status(503).json({ challengeId, resendAfter: resendDelay, message: "The email provider could not accept your registration code. Try resending in one minute." });
+  }
+  const update = await PendingRegistration.updateOne({ _id: pending._id, challengeId, digest: hash }, { $set: { ready: true } });
+  if (!update.matchedCount) return res.status(409).json({ message: "This registration was replaced. Start sign-up again." });
+  res.status(202).json({ challengeId, expiresIn: otpMinutes * 60, resendAfter: resendDelay });
+}
+
+router.post("/register", rateLimit("registration", 10, 15, req => req.ip),
+  rateLimit("registration-email", 5, 15, req => String(req.body?.email || "").trim().toLowerCase()), async (req, res) => {
+    const { email, ...account } = await accountCredentials(req.body, { publicRegistration: true });
+    if (await User.exists({ email })) return res.status(409).json({ message: "An account with this email already exists. Sign in to continue." });
+    const now = new Date();
+    const challengeId = randomUUID();
+    const { code, fields } = codeFields("registration-otp", challengeId, now);
+    let pending;
+    try {
+      pending = await PendingRegistration.findOneAndUpdate({
+        _id: email, resendAfter: { $lte: now }
+      }, { $set: { ...account, ...fields, challengeId, guesses: 0, resends: 0, deadline: new Date(+now + challengeMinutes * 60000) } },
+      { upsert: true, returnDocument: "after" });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      return res.status(429).json({ message: "Wait one minute before starting another registration, or enter the code you already received." });
+    }
+    return sendRegistrationCode(res, pending, code, fields.digest);
 });
 
 async function sendFirstSignInWelcome(user) {
@@ -62,6 +95,15 @@ async function sendFirstSignInWelcome(user) {
   await User.updateOne({ _id: user._id, welcomeEmailLeaseUntil: lease }, {
     $unset: { welcomeEmailLeaseUntil: 1, ...(status === "accepted" && { welcomeEmailPending: 1 }) }
   });
+}
+
+async function startSession(user, databaseSession) {
+  const [session] = await AuthSession.create([{ user: user._id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) }], { session: databaseSession });
+  const token = jwt.sign({}, process.env.JWT_SECRET, {
+    algorithm: "HS256", issuer: "ledger", audience: "ledger-session",
+    subject: user.id, jwtid: session.id, expiresIn: sessionSeconds
+  });
+  return { token, user: publicUser(user) };
 }
 
 router.post("/login",
@@ -94,6 +136,47 @@ router.post("/login",
 function validChallenge(id) {
   return typeof id === "string" && /^[0-9a-f-]{36}$/.test(id);
 }
+
+router.post("/register/resend", rateLimit("registration-resend", 20, 15, req => req.ip), async (req, res) => {
+  const { challengeId } = req.body || {};
+  if (!validChallenge(challengeId)) return res.status(400).json({ message: "Start registration again." });
+  const now = new Date();
+  const eligible = { challengeId, deadline: { $gt: now }, guesses: { $lt: maxGuesses },
+    resends: { $lt: maxResends }, resendAfter: { $lte: now } };
+  const previous = await PendingRegistration.findOne(eligible).select("+digest");
+  if (!previous) return res.status(429).json({ message: "Wait one minute between requests. If the code expired or reached its limit, start registration again." });
+  let next = codeFields("registration-otp", challengeId, now);
+  while (next.fields.digest === previous.digest) next = codeFields("registration-otp", challengeId, now);
+  const pending = await PendingRegistration.findOneAndUpdate({ ...eligible, _id: previous._id, digest: previous.digest },
+    { $set: next.fields, $inc: { resends: 1 } }, { returnDocument: "after" });
+  if (!pending) return res.status(429).json({ message: "Wait one minute before requesting another registration code." });
+  return sendRegistrationCode(res, pending, next.code, next.fields.digest);
+});
+
+router.post("/register/verify", rateLimit("registration-verify", 50, 15, req => req.ip), async (req, res) => {
+  const { challengeId, code } = req.body || {};
+  if (!validChallenge(challengeId) || typeof code !== "string" || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ message: "Enter the six-digit registration code." });
+  }
+  const now = new Date();
+  const eligible = { challengeId, ready: true, deadline: { $gt: now }, expiresAt: { $gt: now }, guesses: { $lt: maxGuesses } };
+  const hash = digest(`registration-otp:${challengeId}:${code}`);
+  const result = await mongoose.connection.transaction(async session => {
+    const pending = await PendingRegistration.findOneAndDelete({ ...eligible, digest: hash }, { session }).select("+password");
+    if (!pending) return null;
+    const [user] = await User.create([{
+      email: pending._id, name: pending.name, phone: pending.phone, password: pending.password,
+      role: "user", welcomeEmailPending: true
+    }], { session });
+    return { user, auth: await startSession(user, session) };
+  });
+  if (!result) {
+    await PendingRegistration.updateOne({ ...eligible, digest: { $ne: hash } }, { $inc: { guesses: 1 } });
+    return res.status(401).json({ message: "The code is incorrect, expired, or already used." });
+  }
+  res.status(201).json(result.auth);
+  await sendFirstSignInWelcome(result.user).catch(() => console.warn("Could not update first sign-in welcome status."));
+});
 
 router.post("/resend-otp", rateLimit("resend-ip", 20, 15, req => req.ip), async (req, res) => {
   const { challengeId } = req.body || {};
@@ -138,12 +221,7 @@ router.post("/verify-otp", rateLimit("verify-ip", 50, 15, req => req.ip), async 
     await User.updateOne({ ...filter, "loginChallenge.digest": { $ne: hash } }, { $inc: { "loginChallenge.guesses": 1 } });
     return res.status(401).json({ message: "The code is incorrect, expired, or already used." });
   }
-  const session = await AuthSession.create({ user: user._id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) });
-  const token = jwt.sign({}, process.env.JWT_SECRET, {
-    algorithm: "HS256", issuer: "ledger", audience: "ledger-session",
-    subject: user.id, jwtid: session.id, expiresIn: sessionSeconds
-  });
-  res.json({ token, user: publicUser(user) });
+  res.json(await startSession(user));
   await sendFirstSignInWelcome(user).catch(() => console.warn("Could not update first sign-in welcome status."));
 });
 

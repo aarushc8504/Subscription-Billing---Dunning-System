@@ -66,6 +66,10 @@ function sharedReminderEmail({ subject, replyTo, title, greeting, intro, summary
 
 const templates = {
   welcome: welcomeEmail,
+  registrationOtp: ({ code, minutes }) => ({
+    subject: "Verify your email to create your Ledger account",
+    text: `Your Ledger registration code is ${code}. Enter it to create your account. It expires in ${minutes} minutes and can only be used once.\n\nIf you did not start this sign-up, you can ignore this email.`
+  }),
   otp: ({ code, minutes }) => ({
     subject: "Your Ledger sign-in code",
     text: `Your sign-in code is ${code}. It expires in ${minutes} minutes and can only be used once.\n\nIf you did not request it, ignore this email.`

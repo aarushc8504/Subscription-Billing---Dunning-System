@@ -71,7 +71,7 @@ The public Contact Us page sends submissions to the Ledger team through the conf
 
 ### Sign-in and account management
 
-Registration validates name, email, and matching passwords. The unique email index prevents concurrent duplicates. Password hashes remain in MongoDB. After a new account's first successful sign-in, Ledger sends a welcome email through the configured email provider. The email includes a link when a public HTTPS dashboard URL is configured. If the provider rejects the email, Ledger can try again after another successful sign-in.
+Public registration validates the name, supported email domain, and matching passwords. Ledger holds a password hash and a time-limited challenge in a temporary registration record. It creates the account and starts a session after the person enters the email code. The unique email index prevents concurrent duplicates. Ledger sends a welcome email after the first successful sign-in and includes a link when a public HTTPS dashboard URL is configured. If the provider rejects the welcome email, Ledger can try again after another successful sign-in.
 
 A correct password starts a challenge and sends a six-digit code. Codes expire after five minutes. Each challenge permits five invalid guesses and up to three resends, with at least 60 seconds between sends and a 15-minute overall deadline. A resend invalidates the previous code. Password and OTP endpoints also enforce database-backed rate limits. Only atomic consumption of a valid code can issue a JWT. The JWT references a one-day database session. React restores the session through the API and logout revokes it in MongoDB.
 
@@ -131,7 +131,9 @@ Authenticated endpoints require `Authorization: Bearer <JWT>`. Ownership checks 
 | Method and path | Request or result |
 | --- | --- |
 | `GET /api/health` | API and MongoDB connection status. |
-| `POST /api/auth/register` | Submit `name`, `email`, `password`, `confirmPassword`, and optional `phone`. Returns the account. |
+| `POST /api/auth/register` | Submit `name`, `email`, `password`, `confirmPassword`, and optional `phone`. Public sign-up accepts supported consumer mail domains (Gmail, Microsoft, Yahoo, iCloud, Proton Mail, AOL), `chitkara.edu.in`, and `sarasai.org`. Returns a verification challenge. |
+| `POST /api/auth/register/verify` | Submit `challengeId` and a six-digit `code`. Creates the account and returns a session only after verification succeeds. |
+| `POST /api/auth/register/resend` | Submit `challengeId`. Sends a replacement registration code if eligible. |
 | `POST /api/contact` | Public endpoint. Submit `name`, `email`, `subject`, and `message`. Returns `202` on provider acceptance, `400` for invalid fields, `429` for rate limiting, or `503` if the provider cannot accept the email. |
 | `POST /api/auth/login` | Submit `email` and `password`. Returns the challenge ID and timing. |
 | `POST /api/auth/verify-otp` | Submit `challengeId` and six-digit `code` as text. Returns the JWT and user. |
