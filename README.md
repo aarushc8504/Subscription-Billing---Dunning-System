@@ -4,7 +4,7 @@
 
 Connect this repository in Render and deploy the [Blueprint](render.yaml) from the deployment branch. Set a MongoDB Atlas replica-set URI for the demo database, configure an email provider in the service's **Environment** settings, and set the Stripe sandbox key. Use the hosted service's HTTPS URL followed by `/api/webhooks/stripe` as a Stripe sandbox webhook endpoint. Subscribe to `payment_intent.succeeded` and `payment_intent.payment_failed` and set the endpoint's signing secret as `STRIPE_WEBHOOK_SECRET`. The service uses its Render hostname for Checkout returns. Verify `/api/health` shows a connected database.
 
-Render's free service can sleep while idle. Automatic invoices, reminders, and retries resume when the service runs again. Keep the app open during the demo and use **Run scheduled retry now** to exercise a sandbox retry without waiting for its scheduled date. [Render free service limits](https://render.com/docs/free)
+Render's free service can sleep while idle. With `ENABLE_RENDER_SELF_PING=true`, the running service requests its own public `/api/health` endpoint every 14 minutes. Set this variable in the Render dashboard if the service was created manually. The self-ping pauses whenever Render stops the service, and automatic invoices, reminders, and retries resume once Render starts it again. For a sandbox demo, **Run scheduled retry now** exercises a retry without waiting for its scheduled date. [Render free service limits](https://render.com/docs/free)
 
 ## Billing tools
 
@@ -53,6 +53,7 @@ The server creates model indexes before listening. Existing accounts can sign in
 | `STRIPE_SECRET_KEY` | Stripe sandbox secret key beginning with `sk_test_`. |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the Stripe webhook or the local Stripe CLI listener. |
 | `ENABLE_BILLING_EMAILS` | Set to `true` to send scheduled renewal and failed-payment messages. Welcome and OTP messages use the configured provider independently. |
+| `ENABLE_RENDER_SELF_PING` | Set to `true` to enable the 14-minute self-ping using Render's `RENDER_EXTERNAL_URL`. Disabled by default. |
 | `ENABLE_MOCK_PAYMENTS` | Development-only opt-in for legacy simulation endpoints and records. Defaults to `false` and is ignored in production. |
 | `MOCK_WEBHOOK_SECRET` | Shared secret for the optional development webhook. |
 | `MOCK_DUNNING_OUTCOME` | Optional development retry outcome, `success` or `failure`. |

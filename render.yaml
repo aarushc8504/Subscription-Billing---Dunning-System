@@ -25,3 +25,5 @@ services:
         sync: false
       - key: ENABLE_BILLING_EMAILS
         value: "true"
+      - key: ENABLE_RENDER_SELF_PING
+        value: "true"

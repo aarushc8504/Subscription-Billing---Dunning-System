@@ -22,6 +22,7 @@ const stripeWebhook = require("./routes/stripe-webhook");
 const analyticsRoutes = require("./routes/analytics");
 const { processBillingNotices } = require("./services/billing-notices");
 const { processSharedSplitReminders } = require("./services/shared-splits");
+const { startRenderKeepalive } = require("./services/render-keepalive");
 const { generateAutomaticInvoices } = require("./services/automatic-invoices");
 const { processDueRetries } = require("./services/dunning");
 const { pages: publicPages } = require("../shared/public-site.json");
@@ -133,6 +134,7 @@ async function startServer() {
 
     app.listen(PORT, () => {
       console.log(`Ledger API running at http://localhost:${PORT}`);
+      startRenderKeepalive();
     });
   } catch (error) {
     console.error("Server startup failed:", error.message);
