@@ -31,6 +31,39 @@ function welcomeEmail({ name }) {
     </div>` };
 }
 
+function sharedReminderEmail({ subject, replyTo, title, greeting, intro, summary, payment, instructions, autopay, reply }) {
+  const text = [greeting, intro, summary.map(([label, value]) => `${label}: ${value}`).join("\n"),
+    payment, instructions && `Payment note: ${instructions}`, autopay, reply, "The Ledger team"]
+    .filter(Boolean).join("\n\n");
+  const [total, ...details] = summary;
+  const rows = details.map(([label, value]) => `
+    <tr><th scope="row" align="left" valign="top" style="border-bottom:1px solid #e1e5e2;padding:9px 12px 9px 0;color:#42574a;font-weight:normal">${escapeHtml(label)}</th>
+      <td align="right" valign="top" style="border-bottom:1px solid #e1e5e2;padding:9px 0;color:#19241e">${escapeHtml(value)}</td></tr>`).join("");
+  const note = instructions ? `<div style="padding:12px 16px;border:1px solid #dce1d9;border-left:3px solid #315641">
+    <strong>Payment note</strong><br>${escapeHtml(instructions).replace(/\r?\n/g, "<br>")}</div>` : "";
+  return { subject, replyTo, text, html: `
+    <table role="presentation" width="100%" bgcolor="#ffffff" cellpadding="0" cellspacing="0" style="background:#ffffff;color:#19241e;font:16px/1.55 Arial,sans-serif">
+      <tr><td align="center" style="padding:20px 8px">
+        <table role="presentation" width="100%" bgcolor="#ffffff" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dce1d9;border-top:4px solid #315641">
+          <tr><td align="left" style="padding:20px;text-align:left;overflow-wrap:anywhere">
+            <p style="color:#315641;font-weight:bold;letter-spacing:1px;margin:0">LEDGER</p>
+            <h1 style="font:30px/1.2 Georgia,serif;margin:10px 0 20px">${escapeHtml(title)}</h1>
+            <p>${escapeHtml(greeting)}</p><p>${escapeHtml(intro)}</p>
+            <table width="100%" bgcolor="#ffffff" cellpadding="0" cellspacing="0" aria-label="Subscription share details" style="background:#ffffff;border-top:1px solid #e1e5e2;font-size:15px">
+              ${rows}
+              <tr><th scope="row" align="left" style="padding:12px 12px 12px 0;border-bottom:2px solid #315641">${escapeHtml(total[0])}</th>
+                <td align="right" style="padding:12px 0;border-bottom:2px solid #315641;font-size:24px;font-weight:bold;color:#315641">${escapeHtml(total[1])}</td></tr>
+            </table>
+            <p>${escapeHtml(payment)}</p>
+            ${note}
+            ${autopay ? `<p>${escapeHtml(autopay)}</p>` : ""}
+            <p>${escapeHtml(reply)}</p><p style="margin:24px 0 0">The Ledger team</p>
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>` };
+}
+
 const templates = {
   welcome: welcomeEmail,
   otp: ({ code, minutes }) => ({
@@ -127,4 +160,4 @@ async function sendEmail(type, to, fields, key) {
   }
 }
 
-module.exports = { emailConfigured, sendEmail };
+module.exports = { emailConfigured, sendEmail, sharedReminderEmail };

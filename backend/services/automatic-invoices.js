@@ -12,7 +12,8 @@ function followingBillingDate(date, interval) {
 function coversSandboxRenewal(subscription, invoice) {
   const next = subscription?.nextBillingDate;
   return Boolean(subscription?.billingMode === "demo" && !subscription.deletedAt && subscription.status !== "canceled" &&
-    next && +invoice.billingPeriodStart === +next && invoice.amountInPaise === subscription.priceInPaise &&
+    !invoice.description?.startsWith("Sandbox demo · Proration - ") &&
+    next && +invoice.billingPeriodStart === +next &&
     +invoice.billingPeriodEnd === +followingBillingDate(next, subscription.billingInterval));
 }
 

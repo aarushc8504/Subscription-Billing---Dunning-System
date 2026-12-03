@@ -5,7 +5,7 @@ const Payment = require("../models/Payment");
 const Subscription = require("../models/Subscription");
 const { authenticate } = require("../middleware/auth");
 const { paymentRisk } = require("../services/payment-risk");
-const { reportPeriod, billingReport } = require("../services/billing-report");
+const { reportPeriod, billingReport, invoiceReportActivity } = require("../services/billing-report");
 
 const router = express.Router();
 router.use(authenticate);
@@ -49,6 +49,16 @@ router.get("/report", async (req, res) => {
   const period = reportPeriod(req.query);
   if (!period) return res.status(400).json({ message: "Choose a valid report period and environment." });
   res.json(await billingReport(req.userId, period));
+});
+
+router.get("/report/invoices/:id/activity", async (req, res) => {
+  const { environment } = req.query;
+  if (!mongoose.isObjectIdOrHexString(req.params.id) || !["live", "sandbox"].includes(environment)) {
+    return res.status(400).json({ message: "Choose a valid invoice and payment environment." });
+  }
+  const activity = await invoiceReportActivity(req.userId, req.params.id, environment);
+  if (!activity) return res.status(404).json({ message: "Payment activity not found." });
+  res.json(activity);
 });
 
 router.get("/subscriptions/:id/risk", async (req, res) => {

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { dateLabel, formFields, request } from "./api";
+import { currency, dateLabel, formFields, request, toPaise } from "./api";
 
 const day = 86400000;
 
@@ -30,6 +30,7 @@ export function RenewalEmailButton({ subscription, action, busy }) {
 
 export default function TrackedRenewal({ subscription, action, busy }) {
   const [paymentStep, setPaymentStep] = useState("");
+  const [amountDueOn, setAmountDueOn] = useState("");
   const intervalLabelId = useId();
   const dueOn = subscription.nextBillingDate?.slice(0, 10);
   const today = indiaToday();
@@ -43,6 +44,18 @@ export default function TrackedRenewal({ subscription, action, busy }) {
       await request(endpoint + "/renewal-check-ins", { method: "POST", data: { dueOn, ...data } });
       setPaymentStep("");
       return data.response === "paid" ? "Payment recorded and next renewal updated." : "Recorded as unpaid. You can mark it paid later.";
+    });
+  }
+
+  function saveAmount(event, item) {
+    event.preventDefault();
+    const { amount } = formFields(event);
+    action(async () => {
+      await request(endpoint + "/renewal-check-ins/" + item.dueOn + "/amount", {
+        method: "PATCH", data: { amountInPaise: toPaise(amount) }
+      });
+      setAmountDueOn("");
+      return "Payment amount saved. It now counts toward spending in AI Reports.";
     });
   }
 
@@ -97,6 +110,20 @@ export default function TrackedRenewal({ subscription, action, busy }) {
       <ul className="plain-list">{history.map(item => <li key={item._id}>
         Due {dateLabel(item.dueOn)} · {item.response === "paid" ? "Paid " + dateLabel(item.paidOn) : "Marked unpaid"}
         {item.response === "paid" && (item.dueOn === item.paidOn ? " (on the billing date)" : " (different date)")}
+        {item.response === "paid" && (item.amountInPaise == null ?
+          amountDueOn === item.dueOn ?
+            <form className="fields" onSubmit={event => saveAmount(event, item)}>
+              <label>Amount paid from your receipt (₹)
+                <input name="amount" inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required maxLength={9} disabled={busy} />
+              </label>
+              <div className="actions">
+                <button className="primary" disabled={busy}>Save amount</button>
+                <button type="button" disabled={busy} onClick={() => setAmountDueOn("")}>Cancel</button>
+              </div>
+            </form> :
+            <button type="button" disabled={busy} onClick={() => setAmountDueOn(item.dueOn)}
+              aria-label={"Add amount for " + dateLabel(item.dueOn)}>Add amount</button> :
+          <strong> · {currency(item.amountInPaise)}</strong>)}
       </li>)}</ul>
     </section>}
   </section>;

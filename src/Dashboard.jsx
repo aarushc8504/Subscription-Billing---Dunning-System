@@ -3,6 +3,7 @@ import { currency, dateLabel, formFields, request, statusLabel, toPaise } from "
 import streamingProviders from "../shared/streaming-providers.json";
 import ReceiptImport from "./ReceiptImport";
 import PaymentRiskResult from "./PaymentRisk";
+import SharedSplit from "./SharedSplit";
 import TrackedRenewal, { daysUntilRenewal, RenewalEmailButton } from "./TrackedRenewal";
 import { billingTime, BillsCalendar, InvoiceActivity, NotificationHistory, SubscriptionTools } from "./BillingTools";
 
@@ -156,6 +157,34 @@ function InvoiceForm({ subscription, renewal, action, busy, close }) {
   </form>;
 }
 
+function SubscriptionPriceForm({ subscription, action, busy, close }) {
+  const tracked = subscription.billingMode === "external";
+  return <form className="fields inset" id="subscription-price" onSubmit={event => {
+    event.preventDefault();
+    const { price } = formFields(event);
+    action(async () => {
+      await request("/subscriptions/" + subscription.id + "/price", {
+        method: "PATCH", data: { priceInPaise: toPaise(price) }
+      });
+      close();
+      return "Subscription price updated.";
+    });
+  }}>
+    <h3>Edit subscription price</h3>
+    <label>{subscription.billingInterval === "year" ? "Yearly" : "Monthly"} price (₹)
+      <input name="price" inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required maxLength={9}
+        defaultValue={(subscription.priceInPaise / 100).toFixed(2)} disabled={busy} />
+    </label>
+    <p className="muted">{tracked
+      ? "Ledger uses this amount for new renewal check-ins. To change what you pay, manage billing with your provider."
+      : "Ledger uses this amount for new invoices. Existing invoices keep their original amounts."}</p>
+    <div className="actions">
+      <button className="primary" disabled={busy}>Save price</button>
+      <button type="button" disabled={busy} onClick={close}>Cancel</button>
+    </div>
+  </form>;
+}
+
 function Plans({ subscription, plans, changes, action, busy }) {
   const [planName, setPlanName] = useState("");
   const plan = plans.find(item => item.planName === planName);
@@ -294,6 +323,7 @@ export default function Dashboard() {
   const [showCreate, setShowCreate] = useState(false);
   const [showInvoice, setShowInvoice] = useState(false);
   const [showPlans, setShowPlans] = useState(false);
+  const [showPrice, setShowPrice] = useState(false);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -372,6 +402,7 @@ export default function Dashboard() {
     setCurrent(id);
     setShowInvoice(false);
     setShowPlans(false);
+    setShowPrice(false);
   }
 
   function refreshBilling() {
@@ -407,7 +438,7 @@ export default function Dashboard() {
   const stripeEnabled = base?.analytics.stripeSandboxEnabled;
   const renewingSandbox = subscription?.billingMode === "demo" && subscription.nextRenewalPeriodEnd &&
     detail?.id === current && detail.invoices.some(invoice => invoice.status === "paid" &&
-      invoice.amountInPaise === subscription.priceInPaise && invoice.billingPeriodEnd === subscription.nextBillingDate);
+      !invoice.description?.startsWith("Sandbox demo · Proration - ") && invoice.billingPeriodEnd === subscription.nextBillingDate);
   const renewals = (base?.subscriptions || []).filter(item => {
     const days = daysUntilRenewal(item.nextBillingDate);
     return item.status !== "canceled" && days <= 3 &&
@@ -472,6 +503,9 @@ export default function Dashboard() {
                 <p className="muted">Next billing date {dateLabel(subscription.nextBillingDate)}</p>
               </div>
               <div className="actions">
+                {subscription.status !== "canceled" &&
+                  <button type="button" disabled={busy} aria-expanded={showPrice} aria-controls={showPrice ? "subscription-price" : undefined}
+                    onClick={() => setShowPrice(value => !value)}>Edit price</button>}
                 {trackedProvider && <a className="button primary" href={trackedProvider.billingUrl} target="_blank" rel="noopener noreferrer">
                   {trackedProvider.billingLabel || (trackedProvider.billingHelp ? "Billing help" : "Manage billing")}
                 </a>}
@@ -485,6 +519,8 @@ export default function Dashboard() {
                   </button> : <button disabled={busy} className="danger" onClick={() => deleteSubscription(subscription)}>Delete subscription</button>}
               </div>
             </div>
+            {showPrice && <SubscriptionPriceForm subscription={subscription} action={action} busy={busy} close={() => setShowPrice(false)} />}
+            {subscription.billingMode === "external" && <SharedSplit subscription={subscription} />}
             {trackedProvider ? <>
               <p className="muted">{trackedProvider.billingHint || trackedProvider.name + " handles billing. Ledger tracks your renewal date and cost."}</p>
               <TrackedRenewal key={subscription.nextBillingDate} subscription={subscription} action={action} busy={busy} />

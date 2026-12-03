@@ -113,6 +113,16 @@ Open **AI Reports** while signed in. Switch between calendar months and years in
 
 Payment outcomes count individual Stripe attempts, including retries. Card rankings use successful payments that have masked card metadata captured by Ledger. Historical records without those details remain unclassified. Outstanding amounts reflect unpaid invoices due in the selected period. The follow-up list covers overdue items and the next 30 days. The risk panel uses verified history through today, independently of the spending period, and labels early estimates separately from validated model results. Choose **Print / Save PDF** to export the selected report.
 
+The payment and recovery timeline groups verified Stripe attempts by invoice and shows the latest outcome in the selected period. Expand an invoice to see its full history in the selected environment, including retries and recoveries that happened outside the selected dates. Paid external renewal check-ins appear as separate entries.
+
+## Shared subscription splits
+
+Open an active tracked subscription and expand **Split with friends**. Add up to nine friends. Ledger includes the subscription owner and divides the cost in whole paise. The owner can choose a due date up to 14 days before renewal and add repayment instructions.
+
+Each renewal keeps its original amounts and member list. The owner records who paid, can select a recent renewal to review it, and can pause reminders. When enabled, the billing scheduler emails unpaid members on the due date and sends one follow-up two days later. Removed addresses stop receiving reminders. The email lists the full coverage period, the deadline to pay the owner, the recipient’s exact share, the plan cost, and the owner’s payment note. Ledger calculates the coverage end from the saved renewal date and monthly or yearly interval. Replies go to the owner.
+
+The scheduler checks every five minutes and uses the configured transactional email provider. The provider must support delivery to your friends’ addresses.
+
 ## REST API
 
 Authenticated endpoints require `Authorization: Bearer <JWT>`. Ownership checks apply to all account billing records. Admin endpoints also require the database account to have the administrator role.
@@ -142,6 +152,9 @@ Authenticated endpoints require `Authorization: Bearer <JWT>`. Ownership checks 
 | `POST /api/webhooks/stripe` | Accepts signed Stripe sandbox events and uses Stripe authentication in place of an account JWT. |
 | `GET /api/analytics`, `GET /api/analytics/subscriptions/:id/risk` | Account billing metrics and subscription risk. The risk endpoint accepts an optional `environment=live` or `environment=sandbox`. |
 | `GET /api/analytics/report` | Signed-in account’s report. Accepts `period=month` or `period=year`, `year`, `month` from 1 to 12, and `environment=live` or `environment=sandbox`. Defaults to the current IST month and real activity. |
+| `GET /api/analytics/report/invoices/:id/activity` | The signed-in owner’s Stripe payment and retry history for an invoice. Requires `environment=live` or `environment=sandbox`. |
+| `GET /api/shared-splits/:id`, `PUT /api/shared-splits/:id` | Read the owned tracked subscription’s split and recent renewal cycles. Save `members`, `daysBefore`, `paymentNote`, and `reminders`. |
+| `PATCH /api/shared-splits/:id/reminders`, `PATCH /api/shared-splits/:id/cycles/:date/payments` | Pause or enable reminder emails, or mark one member’s renewal share paid or unpaid. |
 | `GET /api/admin/users`, `POST /api/admin/users` | List with optional `q`, `role`, and `page`, or create an ordinary account. |
 | `GET /api/admin/users/:id`, `PATCH /api/admin/users/:id`, `DELETE /api/admin/users/:id` | Inspect, update, or delete. Deletion accepts `confirmEmail`. |
 | `GET /api/admin/settings`, `PUT /api/admin/settings` | Read or set `retryDays` and the `templates` object. |

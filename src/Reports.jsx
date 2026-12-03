@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { currency, dateLabel, request } from "./api";
 import PaymentRiskResult from "./PaymentRisk";
+import PaymentTimeline from "./PaymentTimeline";
 import "./reports.css";
 
 const monthTitle = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -10,36 +11,6 @@ const subscriptionHref = id => "/dashboard?subscription=" + id;
 function currentPeriod() {
   const parts = Object.fromEntries(indiaDate.formatToParts(new Date()).map(({ type, value }) => [type, value]));
   return { year: Number(parts.year), month: Number(parts.month) };
-}
-
-function SpendingChart({ trend, monthly, total }) {
-  const [selected, setSelected] = useState(null);
-  const max = Math.max(1, ...trend.map(bucket => bucket.amountInPaise));
-  const bucket = trend[selected];
-  return <section className="panel report-chart">
-    <h2>Spending trend</h2>
-    {total === 0 ? <p className="muted">There’s no recorded spending for this period.</p> : <>
-      <p className="muted" aria-live="polite">
-        {bucket ? (monthly ? "Days " : "") + bucket.label + " · " + currency(bucket.amountInPaise)
-          : monthly ? "Select a week to see its total." : "Select a month to see its total."}
-      </p>
-      <div className="report-bars" style={{ "--bars": trend.length }}>
-        {trend.map(({ label, amountInPaise }, index) => <button type="button" key={label} className="report-bar"
-          title={label + " · " + currency(amountInPaise)}
-          aria-label={(monthly ? "Days " : "") + label + ", " + currency(amountInPaise)}
-          aria-pressed={index === selected} onClick={() => setSelected(index)}>
-          <span className="report-bar-track" aria-hidden="true">
-            <span style={{ "--bar-height": Math.round(100 * amountInPaise / max) + "%" }} />
-          </span>
-          <span className="report-bar-label">{label}</span>
-        </button>)}
-      </div>
-      <table className="report-print-trend">
-        <caption>Spending by {monthly ? "week" : "month"}</caption>
-        <tbody>{trend.map(item => <tr key={item.label}><th scope="row">{item.label}</th><td>{currency(item.amountInPaise)}</td></tr>)}</tbody>
-      </table>
-    </>}
-  </section>;
 }
 
 function Rankings({ subscriptions }) {
@@ -117,7 +88,9 @@ function RiskReport({ subscriptions, environment }) {
   return <section className="panel report-risk">
     <h2>AI payment risk</h2>
     <p className="muted">Estimates the chance that the next invoice’s first payment attempt will fail. It uses verified history through today.</p>
-    {!current ? <p className="muted">No active Ledger-managed subscriptions in this view.</p> : <>
+    {!current ? <p className="muted">{environment === "live"
+      ? "Risk estimates require verified payment attempts from a Ledger-managed subscription. Tracked renewals only have the check-ins you record."
+      : "No active Ledger-managed subscriptions in this view."}</p> : <>
       <label className="report-controls">Subscription
         <select value={id} onChange={event => setSelected(event.target.value)}>
           {subscriptions.map(sub => <option key={sub.id} value={sub.id}>{sub.name}</option>)}
@@ -170,6 +143,7 @@ export default function Reports() {
 
   const totals = report?.totals;
   const testMode = environment === "sandbox";
+  const spendUnavailable = totals?.unknownTrackedAmounts > 0 && !report.subscriptions.some(sub => sub.knownAmountCount > 0);
   return <div className="billing-report">
     <header className="report-hero">
       <div><h1>AI billing report</h1><p>Subscription spending, payment activity, and risk estimates in one place.</p></div>
@@ -197,18 +171,21 @@ export default function Reports() {
     {!report && !error && <p className="panel" role="status">Loading billing report…</p>}
     {report && <>
       <section className="report-metrics" aria-label="Billing totals">
-        <div><span>{testMode ? "Sandbox payment total" : "Recorded subscription spend"}</span><strong>{currency(totals.spendPaise)}</strong>
-          <small>{report.subscriptions.length} {report.subscriptions.length === 1 ? "subscription paid" : "subscriptions paid"}</small></div>
-        <div><span>Successful attempts</span><strong>{totals.succeeded}</strong><small>{totals.recovered} recovered after failure</small></div>
-        <div><span>Failed attempts</span><strong>{totals.failed}</strong><small>Includes failed retries</small></div>
+        <div><span>{testMode ? "Sandbox payment total" : "Recorded subscription spend"}</span>
+          <strong>{spendUnavailable ? "Amount unavailable" : currency(totals.spendPaise)}</strong>
+          <small>{report.subscriptions.length} {report.subscriptions.length === 1 ? "subscription paid" : "subscriptions paid"}
+            {totals.unknownTrackedAmounts > 0 && " · Some amounts missing"}</small></div>
+        <div><span>Successful Stripe attempts</span><strong>{totals.succeeded}</strong><small>{totals.recovered} recovered after failure</small></div>
+        <div><span>Failed Stripe attempts</span><strong>{totals.failed}</strong><small>Includes failed retries</small></div>
         <div><span>Outstanding invoices</span><strong>{totals.outstandingCount}</strong><small>{currency(totals.outstandingPaise)} due in this period</small></div>
       </section>
       {!testMode && totals.trackedPaid > 0 && <p className="report-context">
-        {totals.trackedPaid} paid renewal {totals.trackedPaid === 1 ? "check-in" : "check-ins"} · {currency(totals.trackedSpendPaise)} in recorded renewal amounts.
-        {totals.unknownTrackedAmounts > 0 && " Older check-ins without a saved amount count toward frequency only."}
+        {totals.trackedPaid} paid renewal {totals.trackedPaid === 1 ? "check-in" : "check-ins"}
+        {totals.trackedPaid > totals.unknownTrackedAmounts && " · " + currency(totals.trackedSpendPaise) + " in recorded renewal amounts"}.
+        {totals.unknownTrackedAmounts > 0 && " To include missing amounts in spending, open the subscription and select Add amount in Payment check-in history."}
       </p>}
       <div className="report-grid">
-        <SpendingChart key={filter} trend={report.trend} monthly={period === "month"} total={totals.spendPaise} />
+        <PaymentTimeline key={filter} entries={report.timeline || []} environment={environment} />
         <CardUsage cards={report.cards} unknownCards={totals.unknownCards} />
         <Rankings subscriptions={report.subscriptions} />
         <RiskReport subscriptions={report.riskSubscriptions} environment={environment} />

@@ -21,10 +21,14 @@ function getUserId(req) {
 
 router.use(authenticate);
 
+function validPrice(value) {
+    return Number.isSafeInteger(value) && value >= 0 && value <= 99999999;
+}
+
 function cleanPlan(plan) {
     const { planName, priceInPaise } = plan || {};
     if (typeof planName !== "string" || !planName.trim() || planName.trim().length > 80 ||
-        !Number.isSafeInteger(priceInPaise) || priceInPaise < 0 || priceInPaise > 99999999) return null;
+        !validPrice(priceInPaise)) return null;
     return { planName: planName.trim(), priceInPaise };
 }
 
@@ -115,6 +119,18 @@ router.get("/", async (req, res) => {
             message: "Unable to load subscriptions."
         });
     }
+});
+
+router.patch("/:id/price", async (req, res) => {
+    const { priceInPaise } = req.body || {};
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || !validPrice(priceInPaise)) {
+        return res.status(400).json({ message: "Enter a price from ₹0 to ₹999,999.99." });
+    }
+    const updated = await Subscription.updateOne({
+        _id: req.params.id, user: req.userId, status: { $ne: "canceled" }, deletedAt: null
+    }, { $set: { priceInPaise } }, { runValidators: true });
+    if (!updated.matchedCount) return res.status(404).json({ message: "Editable subscription not found." });
+    res.json({ priceInPaise });
 });
 
 router.patch("/:id/automatic-invoices", async (req, res) => {
@@ -214,6 +230,21 @@ router.post("/:id/renewal-check-ins", async (req, res) => {
     }, { runValidators: true });
     if (!result.modifiedCount) return res.status(409).json({ message: "This response was already recorded or the renewal changed." });
     res.status(201).json({ checkIn });
+});
+
+router.patch("/:id/renewal-check-ins/:dueOn/amount", async (req, res) => {
+    const { id, dueOn } = req.params;
+    const { amountInPaise } = req.body || {};
+    if (!mongoose.isObjectIdOrHexString(id) || !isDateOnly(dueOn) ||
+        !validPrice(amountInPaise)) {
+        return res.status(400).json({ message: "Enter a valid renewal and amount from your receipt." });
+    }
+    const result = await Subscription.updateOne({
+        _id: id, user: req.userId, billingMode: "external", deletedAt: null,
+        renewalCheckIns: { $elemMatch: { dueOn, response: "paid", amountInPaise: null } }
+    }, { $set: { "renewalCheckIns.$.amountInPaise": amountInPaise } }, { runValidators: true });
+    if (!result.matchedCount) return res.status(404).json({ message: "Paid check-in with a missing amount was not found. Refresh billing to see saved amounts." });
+    res.status(204).end();
 });
 
 router.get("/:id/plans", async (req, res) => {

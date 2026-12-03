@@ -6,6 +6,7 @@ const Subscription = require("../models/Subscription");
 const dayMs = 86400000;
 const indiaOffset = 330 * 60000;
 const dateKey = instant => new Date(+instant + indiaOffset).toISOString().slice(0, 10);
+const paymentTime = payment => payment.occurredAt || payment.paidAt || payment.createdAt;
 
 function reportPeriod(query, now = new Date()) {
   const [currentYear, currentMonth] = dateKey(now).split("-").map(Number);
@@ -39,6 +40,7 @@ function summarizeReport(range, subscriptions, payments, openInvoices, now = new
   const byId = new Map(subscriptions.map(sub => [String(sub._id), sub]));
   const ranked = new Map();
   const cards = new Map();
+  const timeline = new Map();
   const trend = rangeBuckets(range);
   const totals = { spendPaise: 0, verifiedSpendPaise: 0, trackedSpendPaise: 0, succeeded: 0, failed: 0,
     recovered: 0, trackedPaid: 0, unknownTrackedAmounts: 0, unknownCards: 0, outstandingPaise: 0, outstandingCount: 0 };
@@ -63,8 +65,18 @@ function summarizeReport(range, subscriptions, payments, openInvoices, now = new
   }
 
   for (const payment of payments) {
-    const date = payment.occurredAt || payment.paidAt || payment.createdAt;
-    if (!(date instanceof Date) || date < range.start || date >= range.end || date > now) continue;
+    const date = paymentTime(payment);
+    if (!(date instanceof Date) || !Number.isFinite(+date) || date < range.start || date >= range.end || date > now) continue;
+    if (payment.invoice && ["failed", "succeeded"].includes(payment.status)) {
+      const id = String(payment.invoice);
+      const sub = byId.get(String(payment.subscription));
+      const previous = timeline.get(id);
+      const outcome = payment.status === "failed" ? "failed" : payment.recovered ? "recovered" : "paid";
+      if (!previous || date > previous.date || (+date === +previous.date && previous.outcome === "failed")) {
+        timeline.set(id, { id, invoiceId: id, name: sub?.name || payment.description || "Archived subscription",
+          date, amountInPaise: payment.amountInPaise, outcome });
+      }
+    }
     if (payment.status === "failed") {
       totals.failed++;
       continue;
@@ -97,6 +109,9 @@ function summarizeReport(range, subscriptions, payments, openInvoices, now = new
         if (Number.isSafeInteger(checkIn.amountInPaise) && checkIn.amountInPaise >= 0) totals.trackedSpendPaise += checkIn.amountInPaise;
         else totals.unknownTrackedAmounts++;
         recordPaid(id, key, checkIn.amountInPaise);
+        const entryId = id + "/" + (checkIn.dueOn || checkIn._id || key);
+        timeline.set(entryId, { id: entryId, name: sub.name, date: paidOn, dateOnly: true,
+          subscriptionId: sub.deletedAt ? null : id, amountInPaise: checkIn.amountInPaise ?? null, outcome: "paid" });
       }
     }
     if (sub.deletedAt || sub.status === "canceled" || (range.environment === "live" && sub.billingMode === "demo") ||
@@ -129,6 +144,7 @@ function summarizeReport(range, subscriptions, payments, openInvoices, now = new
   return {
     period: range.period, environment: range.environment, year: range.year, month: range.month,
     totals, trend,
+    timeline: [...timeline.values()].sort((a, b) => b.date - a.date || a.id.localeCompare(b.id)),
     subscriptions: [...ranked.values()],
     cards: [...cards.values()].sort((a, b) => b.count - a.count || a.last4.localeCompare(b.last4)),
     attention: attention.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8),
@@ -146,9 +162,10 @@ async function billingReport(userId, range) {
         { occurredAt: dates }, { occurredAt: null, paidAt: dates }, { occurredAt: null, paidAt: null, createdAt: dates }
       ] } },
       { $lookup: { from: "invoices", localField: "invoice", foreignField: "_id",
-        pipeline: [{ $match: { user } }, { $project: { subscription: 1, firstFailedAt: 1 } }], as: "invoiceRecord" } },
+        pipeline: [{ $match: { user } }, { $project: { subscription: 1, firstFailedAt: 1, description: 1 } }], as: "invoiceRecord" } },
       { $unwind: "$invoiceRecord" },
-      { $project: { subscription: "$invoiceRecord.subscription", recovered: { $ne: [{ $ifNull: ["$invoiceRecord.firstFailedAt", null] }, null] },
+      { $project: { invoice: 1, subscription: "$invoiceRecord.subscription", description: "$invoiceRecord.description",
+        recovered: { $ne: [{ $ifNull: ["$invoiceRecord.firstFailedAt", null] }, null] },
         amountInPaise: 1, occurredAt: 1, paidAt: 1, createdAt: 1, status: 1, cardKey: 1, cardBrand: 1, cardLast4: 1 } }
     ]),
     Invoice.find({ user, status: { $in: ["open", "past_due"] }, paymentProvider: { $ne: "mock" } })
@@ -157,4 +174,26 @@ async function billingReport(userId, range) {
   return summarizeReport(range, subscriptions, payments, openInvoices);
 }
 
-module.exports = { reportPeriod, billingReport, summarizeReport };
+async function invoiceReportActivity(user, id, environment, now = new Date()) {
+  const invoice = await Invoice.findOne({ _id: id, user })
+    .select("firstFailedAt nextRetryAt dunningStatus paymentEnvironment").lean();
+  if (!invoice) return null;
+  const payments = await Payment.find({ user, invoice: id, provider: "stripe", environment }).select(
+    "status attemptKind amountInPaise occurredAt paidAt createdAt"
+  ).lean();
+  const attempts = payments.flatMap(payment => {
+    const date = paymentTime(payment);
+    return date instanceof Date && Number.isFinite(+date) && date <= now ?
+      [{ id: String(payment._id), date, status: payment.status, kind: payment.attemptKind, amountInPaise: payment.amountInPaise }] : [];
+  }).sort((a, b) => a.date - b.date || a.id.localeCompare(b.id));
+  if (!attempts.length) return null;
+  const success = attempts.find(item => item.status === "succeeded");
+  const wasFailed = attempts.some(item => item.status === "failed" && item.date <= success?.date) ||
+    (invoice.paymentEnvironment === environment && invoice.firstFailedAt && invoice.firstFailedAt <= success?.date);
+  const outcome = success ? (wasFailed ? "recovered" : "paid") : "failed";
+  const retry = !success && invoice.paymentEnvironment === environment ?
+    { date: invoice.nextRetryAt ?? null, status: invoice.dunningStatus } : null;
+  return { attempts, outcome, retry };
+}
+
+module.exports = { reportPeriod, billingReport, summarizeReport, invoiceReportActivity };

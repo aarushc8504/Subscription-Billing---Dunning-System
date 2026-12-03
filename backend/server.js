@@ -10,6 +10,7 @@ const cron = require("node-cron");
 
 const authRoutes = require("./routes/auth");
 const contactRoutes = require("./routes/contact");
+const sharedSplitRoutes = require("./routes/shared-splits");
 const adminRoutes = require("./routes/admin");
 const profileRoutes = require("./routes/profile");
 const subscriptionRoutes = require("./routes/subscriptions");
@@ -20,6 +21,7 @@ const webhookRoutes = require("./routes/webhooks");
 const stripeWebhook = require("./routes/stripe-webhook");
 const analyticsRoutes = require("./routes/analytics");
 const { processBillingNotices } = require("./services/billing-notices");
+const { processSharedSplitReminders } = require("./services/shared-splits");
 const { generateAutomaticInvoices } = require("./services/automatic-invoices");
 const { processDueRetries } = require("./services/dunning");
 const { pages: publicPages } = require("../shared/public-site.json");
@@ -43,6 +45,7 @@ app.get("/api/health", (req, res) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api/contact", contactRoutes);
+app.use("/api/shared-splits", sharedSplitRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/profile", profileRoutes);
@@ -105,6 +108,14 @@ async function startServer() {
         await processBillingNotices();
       } catch (error) {
         console.error("Billing notification job failed", { type: error.name, code: error.code });
+      }
+    }, { noOverlap: true });
+
+    cron.schedule("*/5 * * * *", async () => {
+      try {
+        await processSharedSplitReminders();
+      } catch (error) {
+        console.error("Shared split reminder job failed", { type: error.name, code: error.code });
       }
     }, { noOverlap: true });
 

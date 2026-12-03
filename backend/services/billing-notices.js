@@ -59,10 +59,7 @@ function trackedRenewalAdvice(subscription) {
     "After payment, record it in Ledger."].filter(Boolean).join("\n\n");
 }
 
-async function processNotice(type, id, subscription, amountInPaise, date, templates, sandbox = false) {
-  const user = await User.findById(subscription.user);
-  if (!user) return;
-  const now = new Date();
+async function claimNotice(id, now = new Date()) {
   let notice;
   try {
     notice = await BillingNotice.findOneAndUpdate({
@@ -71,9 +68,23 @@ async function processNotice(type, id, subscription, amountInPaise, date, templa
       upsert: true, returnDocument: "after", setDefaultsOnInsert: false
     });
   } catch (error) {
-    if (error.code === 11000) return;
+    if (error.code === 11000) return null;
     throw error;
   }
+  return notice;
+}
+
+async function finishNotice(notice, result) {
+  await BillingNotice.updateOne({ _id: notice._id, attempts: notice.attempts }, {
+    $set: { state: result.status, providerId: result.providerId }
+  });
+}
+
+async function processNotice(type, id, subscription, amountInPaise, date, templates, sandbox = false) {
+  const user = await User.findById(subscription.user);
+  if (!user) return;
+  const notice = await claimNotice(id);
+  if (!notice) return;
   const tracked = subscription.billingMode === "external";
   const prediction = tracked ? { available: false } : await paymentRisk(subscription).catch(() => ({ available: false }));
   const fields = {
@@ -85,9 +96,7 @@ async function processNotice(type, id, subscription, amountInPaise, date, templa
     subject: (sandbox ? "[Sandbox] " : "") + render(templates[type + "Subject"], fields),
     text: render(templates[type + "Text"], fields)
   }, id);
-  await BillingNotice.updateOne({ _id: notice._id, attempts: notice.attempts }, {
-    $set: { state: result.status, providerId: result.providerId }
-  });
+  await finishNotice(notice, result);
 }
 
 async function processBillingNotices(now = new Date()) {
@@ -124,4 +133,4 @@ async function processBillingNotices(now = new Date()) {
   }
 }
 
-module.exports = { defaultTemplates, validateTemplates, render, adviceFor, trackedRenewalAdvice, processBillingNotices };
+module.exports = { defaultTemplates, validateTemplates, render, adviceFor, trackedRenewalAdvice, processBillingNotices, claimNotice, finishNotice };
