@@ -123,7 +123,8 @@ export default function SharedSplit({ subscription }) {
           {cycle.members.map(member => <li key={member.email}>
             <div><strong>{member.name}</strong><small>{member.email}</small></div>
             <strong>{currency(member.sharePaise)}</strong>
-            <span className={"pill " + (member.paidAt ? "paid" : "past_due")}>{member.paidAt ? "Paid" : "Unpaid"}</span>
+            <span className={"pill " + (member.paidAt ? "paid" : member.reportedPaidAt ? "open" : "past_due")}>
+              {member.paidAt ? "Paid" : member.reportedPaidAt ? "Payment reported" : "Unpaid"}</span>
             <button type="button" disabled={busy} aria-label={(member.paidAt ? "Mark unpaid for " : "Mark paid for ") + member.name}
               onClick={() => update("/cycles/" + cycle.renewalOn + "/payments", "PATCH",
                 { email: member.email, paid: !member.paidAt }, member.paidAt ? "Marked unpaid." : "Payment recorded.")}>

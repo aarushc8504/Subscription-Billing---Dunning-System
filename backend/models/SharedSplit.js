@@ -11,6 +11,7 @@ const config = new Schema({
   paymentNote: String,
   reminders: Boolean
 });
+config.index({ "members.email": 1 });
 
 const cycle = new Schema({
   _id: String,
@@ -24,10 +25,11 @@ const cycle = new Schema({
   totalPaise: Number,
   ownerPaise: Number,
   paymentNote: String,
-  members: [new Schema({ ...memberFields, sharePaise: Number, paidAt: Date }, { _id: false })]
+  members: [new Schema({ ...memberFields, sharePaise: Number, paidAt: Date, reportedPaidAt: Date }, { _id: false })]
 }, { timestamps: true });
 cycle.index({ user: 1, subscription: 1, renewalOn: -1 });
 cycle.index({ dueOn: 1 });
+cycle.index({ "members.email": 1, renewalOn: -1 });
 
 module.exports = {
   SharedSplit: mongoose.model("SharedSplit", config),

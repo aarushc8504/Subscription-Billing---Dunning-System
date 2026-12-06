@@ -4,6 +4,7 @@ import streamingProviders from "../shared/streaming-providers.json";
 import ReceiptImport from "./ReceiptImport";
 import PaymentRiskResult from "./PaymentRisk";
 import SharedSplit from "./SharedSplit";
+import IncomingShares from "./IncomingShares";
 import TrackedRenewal, { daysUntilRenewal, RenewalEmailButton } from "./TrackedRenewal";
 import { billingTime, BillsCalendar, InvoiceActivity, NotificationHistory, SubscriptionTools } from "./BillingTools";
 
@@ -259,7 +260,7 @@ function Plans({ subscription, plans, changes, action, busy }) {
   </section>;
 }
 
-function InvoiceTable({ invoices, action, busy, stripeEnabled, payments, subscriptions, subscription }) {
+function InvoiceTable({ invoices, action, busy, stripeEnabled, payments, subscriptions, subscription, onCheckout }) {
   const [checkoutId, setCheckoutId] = useState("");
   if (!invoices.length) return <p className="muted">No invoices found.</p>;
 
@@ -272,6 +273,7 @@ function InvoiceTable({ invoices, action, busy, stripeEnabled, payments, subscri
         setCheckoutId("");
         return "Stripe payment confirmed.";
       }
+      onCheckout?.(id);
       window.location.assign(result.checkoutUrl);
     });
   }
@@ -313,14 +315,14 @@ function InvoiceTable({ invoices, action, busy, stripeEnabled, payments, subscri
   </table></div>;
 }
 
-export default function Dashboard() {
+export default function Dashboard({ mobile = false, initialSubscription = "", startCreating = false, onBillingChange }) {
   const [base, setBase] = useState(null);
   const [detail, setDetail] = useState(null);
   const [risk, setRisk] = useState(null);
-  const [current, setCurrent] = useState(() => new URLSearchParams(window.location.search).get("subscription") || "");
+  const [current, setCurrent] = useState(() => initialSubscription || new URLSearchParams(window.location.search).get("subscription") || "");
   const [view, setView] = useState("subscriptions");
   const [search, setSearch] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(startCreating);
   const [showInvoice, setShowInvoice] = useState(false);
   const [showPlans, setShowPlans] = useState(false);
   const [showPrice, setShowPrice] = useState(false);
@@ -330,6 +332,7 @@ export default function Dashboard() {
   const [detailError, setDetailError] = useState("");
   const [status, setStatus] = useState("");
   const cardSetupHandled = useRef(false);
+  const pendingCheckout = useRef(null);
   const returnedInvoice = new URLSearchParams(window.location.search).get("invoice");
 
   useEffect(() => {
@@ -356,10 +359,29 @@ export default function Dashboard() {
       .then(([subscriptions, analytics, payments, invoices, notices]) => {
         setBase({ subscriptions: subscriptions.subscriptions, analytics, payments: payments.payments,
           invoices: invoices.invoices, notices: notices.notices });
-        setCurrent(id => subscriptions.subscriptions.some(sub => sub.id === id) ? id : subscriptions.subscriptions[0]?.id || "");
+        setCurrent(id => subscriptions.subscriptions.some(sub => sub.id === id) ? id : mobile ? "" : subscriptions.subscriptions[0]?.id || "");
       }).catch(err => { if (err.name !== "AbortError") setError(err.message); });
     return () => controller.abort();
-  }, [revision]);
+  }, [revision, mobile]);
+
+  useEffect(() => {
+    if (!mobile) return;
+    function resume() {
+      const id = pendingCheckout.current;
+      setRevision(value => value + 1);
+      if (!id) return;
+      request("/payments/" + id + "/confirm-checkout", { method: "POST" })
+        .then(({ paymentConfirmed }) => {
+          if (!paymentConfirmed) return;
+          pendingCheckout.current = null;
+          setStatus("Stripe payment confirmed.");
+          setRevision(value => value + 1);
+          onBillingChange?.();
+        }).catch(err => { if (err.status !== 401) setError(err.message); });
+    }
+    window.addEventListener("ledger-android-checkout-return", resume);
+    return () => window.removeEventListener("ledger-android-checkout-return", resume);
+  }, [mobile, onBillingChange]);
 
   useEffect(() => {
     if (!current) return;
@@ -390,6 +412,7 @@ export default function Dashboard() {
       if (message) {
         setStatus(message);
         setRevision(value => value + 1);
+        onBillingChange?.();
       }
     } catch (err) {
       setError(err.message);
@@ -455,7 +478,7 @@ export default function Dashboard() {
     {returnedInvoice && !status &&
       <p className="notice">Returned from Stripe. Refresh billing to check the latest invoice status.</p>}
     {!base ? (error ? <button onClick={() => { setError(""); setRevision(value => value + 1); }}>Retry loading</button> : <p role="status">Loading billing records…</p>) : <>
-      <Metrics info={base.analytics} />
+      {!mobile && <><Metrics info={base.analytics} />
       <div className={renewals.length ? "dashboard-summary with-renewals" : "dashboard-summary"}>
       <SubscriptionStatus counts={base.analytics.subscriptions} hasDemo={base.subscriptions.some(item => item.billingMode === "demo")} />
       {renewals.length > 0 && <section className="panel" aria-label="Renewal reminders">
@@ -467,10 +490,11 @@ export default function Dashboard() {
           {item.billingMode === "demo" && <span className="pill sandbox-label">Sandbox</span>}
         </li>)}</ul>
       </section>}
-      </div>
+      </div></>}
       <div className="records-toolbar"><nav className="tabs" aria-label="Billing records">
-        {["subscriptions", "invoices", "payments", "calendar", "notifications"].map(tab =>
-          <button aria-current={view === tab ? "page" : undefined} key={tab} onClick={() => setView(tab)}>{tab}</button>)}
+        {["subscriptions", "invoices", "payments", "calendar", "notifications", "shared"].map(tab =>
+          <button aria-current={view === tab ? "page" : undefined} key={tab} onClick={() => setView(tab)}>
+            {tab === "shared" ? "Shared with me" : tab}</button>)}
       </nav><button disabled={busy} onClick={refreshBilling}>Refresh billing</button></div>
       {view === "subscriptions" && <>
         {showCreate && <SubscriptionForm busy={busy} action={action} close={id => { setShowCreate(false); if (id) select(id); }} />}
@@ -478,7 +502,7 @@ export default function Dashboard() {
           <h2>No subscriptions found</h2>
           <button onClick={() => setShowCreate(true)}>Add your first subscription</button>
         </section> : <div className="subscription-workspace">
-          <section className="panel subscription-list" aria-label="Choose a subscription">
+          {(!mobile || !subscription) && <section className="panel subscription-list" aria-label="Choose a subscription">
           <h2>Subscriptions <span>{base.subscriptions.length}</span></h2>
           <input type="search" aria-label="Search subscriptions" placeholder="Search subscriptions" value={search} onChange={event => setSearch(event.target.value)} />
           {search && !base.subscriptions.some(item => item.name.toLowerCase().includes(search.trim().toLowerCase())) &&
@@ -493,8 +517,9 @@ export default function Dashboard() {
             <span className="cluster"><Status value={item.status} />
               {item.billingMode === "external" && <span className="pill tracked-label">Tracked</span>}
               {item.billingMode === "demo" && <span className="pill sandbox-label">Sandbox</span>}</span>
-          </button>)}</section>
+          </button>)}</section>}
           {subscription && <section className="panel subscription-detail" key={subscription.id}>
+            {mobile && <button className="phone-list-back" onClick={() => select("")}>‹ All subscriptions</button>}
             <div className="page-heading">
               <div>
                 <h2>{subscription.name}</h2>
@@ -535,7 +560,7 @@ export default function Dashboard() {
             </section>}
             <h3>Invoice history</h3>
             {detail?.id === current ? <InvoiceTable invoices={detail.invoices} action={action} busy={busy} stripeEnabled={stripeEnabled}
-              payments={base.payments} subscription={subscription} /> :
+              payments={base.payments} subscription={subscription} onCheckout={id => { pendingCheckout.current = id; }} /> :
               !detailError && <p role="status">Loading invoice history…</p>}
             <section className="inset">
               <h3>Payment failure risk</h3>
@@ -547,9 +572,10 @@ export default function Dashboard() {
       </>}
       {view === "invoices" && <section className="panel"><h2>Invoices</h2>
         <InvoiceTable invoices={base.invoices} action={action} busy={busy} stripeEnabled={stripeEnabled}
-          payments={base.payments} subscriptions={base.subscriptions} /></section>}
+          payments={base.payments} subscriptions={base.subscriptions} onCheckout={id => { pendingCheckout.current = id; }} /></section>}
       {view === "calendar" && <BillsCalendar subscriptions={base.subscriptions} invoices={base.invoices} />}
       {view === "notifications" && <NotificationHistory notices={base.notices} />}
+      {view === "shared" && <IncomingShares />}
       {view === "payments" && <section className="panel"><h2>Payment attempts</h2>
         {base.payments.length ? <div className="table-scroll"><table>
           <thead><tr><th>Invoice</th><th>Amount</th><th>Outcome</th><th>Source</th><th>Date</th></tr></thead>

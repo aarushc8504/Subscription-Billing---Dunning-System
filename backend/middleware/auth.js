@@ -24,6 +24,7 @@ async function authenticate(req, res, next) {
     req.user = user;
     req.userId = claims.sub;
     req.sessionId = claims.jti;
+    req.verifiedEmail = claims.verifiedEmail === user.email ? user.email : null;
     next();
   } catch (error) {
     next(error);

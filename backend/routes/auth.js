@@ -99,7 +99,7 @@ async function sendFirstSignInWelcome(user) {
 
 async function startSession(user, databaseSession) {
   const [session] = await AuthSession.create([{ user: user._id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) }], { session: databaseSession });
-  const token = jwt.sign({}, process.env.JWT_SECRET, {
+  const token = jwt.sign({ verifiedEmail: user.email }, process.env.JWT_SECRET, {
     algorithm: "HS256", issuer: "ledger", audience: "ledger-session",
     subject: user.id, jwtid: session.id, expiresIn: sessionSeconds
   });

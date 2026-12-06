@@ -107,7 +107,7 @@ function RiskReport({ subscriptions, environment }) {
   </section>;
 }
 
-export default function Reports() {
+export default function Reports({ onPrint = () => window.print() } = {}) {
   const [date, setDate] = useState(currentPeriod);
   const [period, setPeriod] = useState("month");
   const [environment, setEnvironment] = useState("live");
@@ -147,7 +147,7 @@ export default function Reports() {
   return <div className="billing-report">
     <header className="report-hero">
       <div><h1>AI billing report</h1><p>Subscription spending, payment activity, and risk estimates in one place.</p></div>
-      <button className="report-controls" type="button" disabled={!report} onClick={() => window.print()}>Print / Save PDF</button>
+    <button className="report-controls" type="button" disabled={!report} onClick={onPrint}>Print / Save PDF</button>
     </header>
     <div className="report-toolbar">
       <div className="report-toggle report-controls" role="group" aria-label="Report period">
