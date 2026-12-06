@@ -1,6 +1,7 @@
 package com.aarushc8504.ledger;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
@@ -22,11 +23,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final String HOST = "ledger-billing.onrender.com";
     private static final String ASSET_PATH = "/__ledger_android__/";
     private static final String HOME = "https://" + HOST + ASSET_PATH + "index.html";
+    private static final String RELEASES = "https://github.com/aarushc8504/Subscription-Billing---Dunning-System/releases/download/android-v";
     private static final int PICK_RECEIPT = 100;
     private WebView web;
     private LinearLayout offline;
@@ -137,6 +145,58 @@ public final class MainActivity extends Activity {
             }
         });
         if (state == null || web.restoreState(state) == null) web.loadUrl(HOME);
+        if (state == null) checkForUpdate();
+    }
+
+    private void checkForUpdate() {
+        new Thread(() -> {
+            HttpsURLConnection connection = null;
+            try {
+                URL releaseUrl = new URL("https://" + HOST + "/api/android-release");
+                connection = (HttpsURLConnection) releaseUrl.openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(6000);
+                connection.setReadTimeout(6000);
+                if (connection.getResponseCode() != 200) return;
+                byte[] metadata = new byte[512];
+                int size = 0;
+                try (InputStream stream = connection.getInputStream()) {
+                    while (size < metadata.length) {
+                        int chunk = stream.read(metadata, size, metadata.length - size);
+                        if (chunk < 0) break;
+                        size += chunk;
+                    }
+                }
+                if (size == metadata.length) return;
+                JSONObject release = new JSONObject(new String(metadata, 0, size, StandardCharsets.UTF_8));
+                int installed = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                String version = release.getString("versionName");
+                if (release.getInt("versionCode") > installed && version.matches("[0-9]{1,4}\\.[0-9]{1,4}(\\.[0-9]{1,4})?")) {
+                    runOnUiThread(() -> offerUpdate(version));
+                }
+            } catch (IOException | JSONException | android.content.pm.PackageManager.NameNotFoundException ignored) {
+                // Update discovery is optional. The app can still open if it is unavailable.
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }, "ledger-update-check").start();
+    }
+
+    private void offerUpdate(String version) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+            .setTitle("Ledger " + version + " is available")
+            .setMessage("Download the update to keep using Ledger with the latest features.")
+            .setNegativeButton("Later", null)
+            .setPositiveButton("Download update", (dialog, which) -> {
+                Uri apk = Uri.parse(RELEASES + version + "/Ledger-Android-" + version + ".apk");
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, apk));
+                } catch (ActivityNotFoundException error) {
+                    Toast.makeText(this, "No browser can open the download.", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .show();
     }
 
     private static boolean isLedger(Uri url) {

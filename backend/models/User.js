@@ -33,6 +33,15 @@ const userSchema = new mongoose.Schema(
         },
         welcomeEmailPending: Boolean,
         welcomeEmailLeaseUntil: Date,
+        authVersion: String,
+        recoveryEmailPending: Boolean,
+        resetChallenge: {
+            type: new mongoose.Schema({
+                id: String, digest: String, expiresAt: Date, resendAfter: Date,
+                guesses: Number, ready: Boolean
+            }, { _id: false }),
+            select: false
+        },
         loginChallenge: {
             type: new mongoose.Schema({
                 id: String,

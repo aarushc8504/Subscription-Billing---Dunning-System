@@ -10,10 +10,12 @@ router.get("/", (req, res) => res.json({ user: publicUser(req.user) }));
 
 router.patch("/", async (req, res) => {
   const fields = accountFields(req.body);
-  const user = await User.findByIdAndUpdate(req.userId, {
-    $set: fields, $unset: { loginChallenge: 1 }
+  const emailChanged = fields.email !== req.user.email;
+  const user = await User.findOneAndUpdate({ _id: req.userId, email: req.user.email }, {
+    $set: { ...fields, ...(emailChanged && { recoveryEmailPending: true }) },
+    $unset: { loginChallenge: 1, ...(emailChanged && { resetChallenge: 1 }) }
   }, { returnDocument: "after", runValidators: true });
-  if (!user) return res.status(404).json({ message: "Account not found." });
+  if (!user) return res.status(409).json({ message: "Your profile changed. Reload and try again." });
   res.json({ message: "Profile updated successfully.", user: publicUser(user) });
 });
 

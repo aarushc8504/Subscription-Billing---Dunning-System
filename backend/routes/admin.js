@@ -77,7 +77,7 @@ router.get("/users/:id", async (req, res) => {
 
 router.patch("/users/:id", async (req, res) => {
   const fields = accountFields(req.body);
-  const user = await User.findByIdAndUpdate(req.params.id, { $set: fields, $unset: { loginChallenge: 1 } }, {
+  const user = await User.findByIdAndUpdate(req.params.id, { $set: fields, $unset: { loginChallenge: 1, resetChallenge: 1 } }, {
     returnDocument: "after", runValidators: true
   });
   if (!user) return res.status(404).json({ message: "Account not found." });

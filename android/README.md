@@ -11,3 +11,5 @@ To build on Windows, install the project’s npm dependencies and use a JDK and 
 ```
 
 The script builds and verifies a signed preview APK. Keep the signing keystore private and reuse it to sign updates for existing preview installations.
+
+The app checks for a newer version when it opens. For each update, increment the manifest and `shared/android-release.json` versions together, and publish `Ledger-Android-<version>.apk` under GitHub release tag `android-v<version>`. Publish the asset before the updated release metadata goes live. Android prompts the user to confirm installation.

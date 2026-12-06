@@ -26,6 +26,7 @@ const { startRenderKeepalive } = require("./services/render-keepalive");
 const { generateAutomaticInvoices } = require("./services/automatic-invoices");
 const { processDueRetries } = require("./services/dunning");
 const { pages: publicPages } = require("../shared/public-site.json");
+const androidRelease = require("../shared/android-release.json");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -42,6 +43,10 @@ app.get("/api/health", (req, res) => {
         ? "connected"
         : "disconnected"
   });
+});
+
+app.get("/api/android-release", (_req, res) => {
+  res.set("Cache-Control", "no-cache").json(androidRelease);
 });
 
 app.use("/api/auth", authRoutes);

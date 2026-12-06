@@ -38,18 +38,21 @@ async function accountCredentials(body, { publicRegistration = false } = {}) {
       throw Object.assign(new Error("Use a supported address such as Gmail, Outlook, Yahoo, iCloud, Proton Mail, AOL, chitkara.edu.in or sarasai.org."), { status: 400 });
     }
   }
-  const { password, confirmPassword } = body;
+  return { ...fields, password: await hashNewPassword(body) };
+}
+
+async function hashNewPassword({ password, confirmPassword } = {}) {
   if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72) {
     throw Object.assign(new Error("Use at least 8 characters and at most 72 UTF-8 bytes for the password."), { status: 400 });
   }
   if (password !== confirmPassword) {
     throw Object.assign(new Error("Passwords must match."), { status: 400 });
   }
-  return { ...fields, password: await bcrypt.hash(password, 12) };
+  return bcrypt.hash(password, 12);
 }
 
 async function createAccount(body) {
   return User.create({ ...await accountCredentials(body), role: "user", welcomeEmailPending: true });
 }
 
-module.exports = { publicUser, accountFields, accountCredentials, createAccount };
+module.exports = { publicUser, accountFields, accountCredentials, createAccount, hashNewPassword };

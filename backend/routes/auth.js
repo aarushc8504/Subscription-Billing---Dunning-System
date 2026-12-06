@@ -8,7 +8,7 @@ const PendingRegistration = require("../models/PendingRegistration");
 const User = require("../models/User");
 const { authenticate } = require("../middleware/auth");
 const { digest, rateLimit } = require("../middleware/rate-limit");
-const { publicUser, accountCredentials } = require("../services/accounts");
+const { publicUser, accountCredentials, hashNewPassword } = require("../services/accounts");
 const { emailConfigured, sendEmail } = require("../services/email");
 
 const router = express.Router();
@@ -99,7 +99,7 @@ async function sendFirstSignInWelcome(user) {
 
 async function startSession(user, databaseSession) {
   const [session] = await AuthSession.create([{ user: user._id, expiresAt: new Date(Date.now() + sessionSeconds * 1000) }], { session: databaseSession });
-  const token = jwt.sign({ verifiedEmail: user.email }, process.env.JWT_SECRET, {
+  const token = jwt.sign({ verifiedEmail: user.email, authVersion: user.authVersion || null }, process.env.JWT_SECRET, {
     algorithm: "HS256", issuer: "ledger", audience: "ledger-session",
     subject: user.id, jwtid: session.id, expiresIn: sessionSeconds
   });
@@ -136,6 +136,59 @@ router.post("/login",
 function validChallenge(id) {
   return typeof id === "string" && /^[0-9a-f-]{36}$/.test(id);
 }
+
+const resetEmailKey = req => typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+
+router.post("/password-reset",
+  rateLimit("reset-request-ip", 20, 15, req => req.ip),
+  rateLimit("reset-request-email", 5, 15, resetEmailKey), async (req, res) => {
+    const email = resetEmailKey(req);
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: "Enter a valid email address." });
+    }
+    if (!emailConfigured()) return res.status(503).json({ message: "Password reset email is temporarily unavailable." });
+    const now = new Date();
+    const challengeId = randomUUID();
+    const { code, fields } = codeFields("password-reset", challengeId, now);
+    const user = await User.findOneAndUpdate({
+      email, recoveryEmailPending: { $ne: true },
+      $or: [{ "resetChallenge.resendAfter": { $exists: false } }, { "resetChallenge.resendAfter": { $lte: now } }]
+    }, { $set: { resetChallenge: { ...fields, id: challengeId, guesses: 0 } } });
+    res.status(202).json({ challengeId, resendAfter: resendDelay });
+    if (!user) return;
+    const result = await sendEmail("resetOtp", email, { code, minutes: otpMinutes });
+    if (result.status === "accepted") {
+      await User.updateOne({ _id: user._id, email, "resetChallenge.id": challengeId },
+        { $set: { "resetChallenge.ready": true } });
+    }
+  });
+
+router.post("/password-reset/confirm",
+  rateLimit("reset-verify-ip", 40, 15, req => req.ip), async (req, res) => {
+    const { challengeId, code } = req.body || {};
+    if (!validChallenge(challengeId) || typeof code !== "string" || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ message: "Enter the six-digit password reset code." });
+    }
+    const eligible = {
+      email: resetEmailKey(req), "resetChallenge.id": challengeId, "resetChallenge.ready": true,
+      "resetChallenge.expiresAt": { $gt: new Date() }, "resetChallenge.guesses": { $lt: maxGuesses }
+    };
+    const hash = digest(`password-reset:${challengeId}:${code}`);
+    const match = { ...eligible, "resetChallenge.digest": hash };
+    const invalid = () => res.status(401).json({ message: "The code is incorrect, expired, or already used." });
+    if (!await User.exists(match)) {
+      await User.updateOne({ ...eligible, "resetChallenge.digest": { $ne: hash } }, { $inc: { "resetChallenge.guesses": 1 } });
+      return invalid();
+    }
+    const password = await hashNewPassword(req.body);
+    match["resetChallenge.expiresAt"] = { $gt: new Date() };
+    const update = await User.updateOne(match, {
+      $set: { password, authVersion: randomUUID() },
+      $unset: { loginChallenge: 1, resetChallenge: 1 }
+    });
+    if (!update.modifiedCount) return invalid();
+    res.sendStatus(204);
+  });
 
 router.post("/register/resend", rateLimit("registration-resend", 20, 15, req => req.ip), async (req, res) => {
   const { challengeId } = req.body || {};
@@ -216,7 +269,8 @@ router.post("/verify-otp", rateLimit("verify-ip", 50, 15, req => req.ip), async 
     "loginChallenge.guesses": { $lt: maxGuesses }
   };
   const hash = digest(`otp:${challengeId}:${code}`);
-  const user = await User.findOneAndUpdate({ ...filter, "loginChallenge.digest": hash }, { $unset: { loginChallenge: 1 } });
+  const user = await User.findOneAndUpdate({ ...filter, "loginChallenge.digest": hash },
+    { $unset: { loginChallenge: 1, recoveryEmailPending: 1 } });
   if (!user) {
     await User.updateOne({ ...filter, "loginChallenge.digest": { $ne: hash } }, { $inc: { "loginChallenge.guesses": 1 } });
     return res.status(401).json({ message: "The code is incorrect, expired, or already used." });

@@ -20,7 +20,9 @@ async function authenticate(req, res, next) {
       _id: claims.jti, user: claims.sub, expiresAt: { $gt: new Date() }
     });
     const user = session && await User.findById(claims.sub);
-    if (!user) return res.status(401).json({ message: "Your session has expired." });
+    if (!user || (claims.authVersion || null) !== (user.authVersion || null)) {
+      return res.status(401).json({ message: "Your session has expired." });
+    }
     req.user = user;
     req.userId = claims.sub;
     req.sessionId = claims.jti;
