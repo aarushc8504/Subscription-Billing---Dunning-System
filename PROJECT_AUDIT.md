@@ -1,16 +1,56 @@
 # Ledger project audit
 
-This audit describes the existing working tree. Feature status is based on source inspection. The verification section records the baseline checks that actually ran.
+**Reviewed 6 December 2026.** This update compares the original requirements with the React application and the published GitHub repository at `d53ef2a`. The latest application release is `cdd33e8`. The later GitHub commit updated the README only. [Open the live Ledger](https://ledger-billing.onrender.com/)
 
-## Presentation supplied after the audit
+Ledger runs a React and Vite frontend with an Express API, MongoDB storage, and background billing jobs. Signed-in users can track subscriptions, record external renewals, split costs, and review billing reports. Stripe Checkout, payment webhooks, and automated payment retries run in the Stripe sandbox. Tracked services such as Spotify are billed by their own providers.
+
+## Current requirement coverage
+
+| Phase | Status | Current implementation and evidence |
+| --- | --- | --- |
+| 1. Project audit | Completed | The original inspection is preserved below. This review checks the current source, published revision, and earlier verification results. |
+| 2. Registration and login | Completed | Public sign-up requires ownership of a supported email address before creating a user. A short-lived pending registration stores the password hash until verification. Login still requires a password and a separate one-time email code. Live checks confirmed domain rejection, account creation only after the code, replay denial, session restoration, and logout. Wrong, expired, and replacement code handling were tested with isolated records. |
+| 3. Email | Completed | Ledger uses environment-configured email delivery and records provider acceptance. Live inbox receipt was confirmed for login codes, the welcome email, and a scheduled shared-plan reminder. Renewal and failed-payment templates, configurable instructions, provider error handling, and resend limits are in source. |
+| 4. Admin | Implemented, partial live verification | Role checks protect the admin routes. Admins can search, filter, inspect, create, update, and delete users with confirmation. The API protects the current and last administrator. Live checks confirmed denial to anonymous and ordinary users. A complete admin CRUD and deletion-protection pass was not rerun on Render. |
+| 5. Payment failure prediction | Implemented, data-dependent | The model uses verified payment outcomes and time-ordered evaluation. Ledger shows contributing factors when it has a validated result and labels limited-history estimates. Reports and payment/retry history were checked on Render. No held-out performance result was established for real payments on the current deployment. |
+| 6. Presentation enhancements | Partial | Stripe sandbox webhooks, configurable billing emails with risk-based advice, billing analytics, and admin retry settings are implemented. Automated checks were run during development. A repeatable automated billing and authentication suite is absent from the published repository. |
+| 7. Dummy data removal | Completed for the current application | New accounts start with empty billing records. Dashboard figures come from MongoDB. Stripe sandbox records are labeled and excluded from real spending. Mock payment paths are opt-in for development. Older database rows seeded by the original app require manual identification. |
+| 8. Existing billing functionality | Implemented, partial live verification | Ownership, billing-period validation, and exact-period duplicate protection are in the API. Live checks exercised subscription creation and archiving, split amounts, a price change, a fresh Stripe sandbox checkout and processed webhook, and the recorded history of a failed checkout and successful retry. The fresh test checkout exposed the card metadata issue below. |
+| 9. Complete testing | Partial | Isolated code and HTTP checks, a React build, and targeted Render browser and API checks passed. The release lacks a checked-in end-to-end regression suite and a single command to rerun all checks. A full live matrix for admin writes, invoice edge cases, and model evaluation was not rerun. |
+| 10. README and team handoff | Partial | The README covers the project, setup, deployment, environment, billing, AI, APIs, and manual verification. The team handoff file exists with assignments pending confirmation. Its module map needs the newer email-first registration and shared-split features. |
+
+## Current modules and files
+
+| Module | Main files |
+| --- | --- |
+| Public pages and React shell | `src/main.jsx`, `src/PublicSite.jsx`, `src/Footer.jsx`, `shared/public-site.json`, `vite.config.mjs` |
+| Registration, sessions, and access | `src/Auth.jsx`, `backend/routes/auth.js`, `backend/middleware/auth.js`, `backend/middleware/rate-limit.js`, `backend/models/PendingRegistration.js`, `backend/models/AuthSession.js` |
+| Subscription tracking and invoicing | `src/Dashboard.jsx`, `src/TrackedRenewal.jsx`, `src/ReceiptImport.jsx`, `backend/routes/subscriptions.js`, `backend/routes/invoices.js`, `backend/services/automatic-invoices.js` |
+| Payment recovery | `backend/services/stripe-payments.js`, `backend/routes/stripe-webhook.js`, `backend/services/dunning.js`, `backend/services/retry-policy.js` |
+| Admin and email | `src/Admin.jsx`, `backend/routes/admin.js`, `backend/services/email.js`, `backend/services/billing-notices.js`, `backend/routes/contact.js` |
+| Shared subscription costs | `src/SharedSplit.jsx`, `backend/routes/shared-splits.js`, `backend/services/shared-splits.js`, `backend/models/SharedSplit.js` |
+| AI and reports | `src/Reports.jsx`, `src/PaymentTimeline.jsx`, `src/PaymentRisk.jsx`, `backend/routes/analytics.js`, `backend/services/billing-report.js`, `backend/services/payment-risk.js` |
+| Deployment | `render.yaml`, `backend/server.js`, `backend/services/render-keepalive.js`, `backend/.env.example` |
+
+## Verification and remaining work
+
+- **Live service.** Render returned HTTP 200 and reported MongoDB connected on 6 December 2026. Earlier release checks passed 16 public-page, API, health, and access-control checks. The first 14-minute self-ping was observed in Render logs.
+- **Authentication and email.** The deployed sign-up rejected the reported unsupported domain, sent a code to a test inbox, created the test account only after verification, and denied reuse. A separate live test exercised the welcome email and a scheduled white, bill-style reminder. Temporary test accounts were removed and test subscriptions were archived.
+- **Stripe and billing.** A fresh ₹100 sandbox checkout was marked paid after the signed webhook. Ledger did not save the masked card metadata for that checkout even though Stripe returned it. The invoice and payment are correct. That payment is missing from the **Most-used card** ranking. Card metadata capture is the known reporting issue to verify and repair.
+- **Tests and handoff.** Restore a repeatable billing and authentication test suite, run the remaining admin and billing edge cases, and update [TEAM_CONTRIBUTION.md](TEAM_CONTRIBUTION.md) for the newer modules. The team still needs to confirm assignments. Refer to the [README testing checklist](README.md#testing) for current manual checks.
+- **Operational dependencies.** Scheduled jobs require a running Render instance and working MongoDB and email connections. The self-ping runs while the instance is active. Stripe payment verification requires working sandbox credentials and a valid webhook secret. Validated failure estimates require sufficient verified payment history.
+
+## Original pre-implementation audit
+
+### Presentation supplied after the audit
 
 Slide 8, **Future Scope — Planned Enhancements**, specifies Stripe or Razorpay sandbox payment integration with webhook-driven updates, renewal and failed-payment emails with configurable templates and AI, billing analytics for outstanding invoices and recovery, automated billing and authentication tests, and an administrator interface for retry intervals and attempt limits. The attachment resolved the Phase 6 dependency. The user also requested a React migration after the audit. The tables below preserve the original baseline. See the README for the current architecture and verification commands.
 
-## Project structure
+### Original project structure
 
 Ledger uses static HTML, CSS, and browser JavaScript with a Node.js, Express, and Mongoose API. `index.html`, `login.html`, `dashboard.html`, and `profile.html` load the corresponding files in `css/` and `js/`. `js/api.js` supplies the browser API client. Five root-level `*-test.html` pages provide manual billing exercises. `backend/server.js` loads environment configuration, mounts the API routes, connects to MongoDB, and schedules due retries. Business logic lives in `backend/routes/` and `backend/services/dunning.js`. The six Mongoose models cover users, subscriptions, invoices, plan changes, payment attempts, and webhook events. `backend/scripts/` contains standalone billing inspection and repair utilities. Authentication middleware is duplicated inside route modules.
 
-## Already implemented in source
+### Features already implemented at the baseline
 
 - Registration API normalizes email, validates basic input, hashes passwords with `bcryptjs`, and writes users to MongoDB. It checks for duplicate emails and handles duplicate-key errors. `User.js` defines a unique email index and excludes passwords from ordinary queries.
 - Password login verifies a bcrypt hash and returns a one-day JWT. Profile read and update routes restrict access to the account identified by the bearer token.
@@ -19,22 +59,11 @@ Ledger uses static HTML, CSS, and browser JavaScript with a Node.js, Express, an
 - Payment attempts are stored in MongoDB. Failures can mark invoices and subscriptions past due and start retries. Successful attempts stop retries and can reactivate a past-due subscription. The scheduler checks every minute and the retry service implements days 1, 3, 5, and 7.
 - A shared-secret mock webhook accepts payment outcomes, logs events, and handles duplicate event IDs. The account dashboard fetches subscriptions and invoice history from the API. It already has loading, empty, and error states.
 
-## Requirement coverage
+### Original implementation gaps
 
-| Phase | Status | Findings and remaining work |
-| --- | --- | --- |
-| 1. Project audit | Completed | Reviewed frontend pages and styles, browser scripts, backend routes and services, Mongoose models, maintenance scripts, and manual test pages. |
-| 2. Registration and login | Partial | Add a registration form, confirm-password validation, and complete input bounds including the bcrypt byte limit. Registration and password login both issue JWTs immediately today. Add an email challenge with expiry, a single-use atomic verification step, resend limits, and brute-force protection. Consolidate bearer checks and reject pre-OTP sessions. The client currently restores by checking local storage and logs out by clearing it. Server-backed restoration and revocation are missing. |
-| 3. Email | Missing | No email provider, templates, welcome email, login OTP email, or delivery status handling was found. Add environment-based configuration and distinguish provider acceptance from confirmed delivery or failure. |
-| 4. Admin | Missing | No role field, authorized bootstrap path, role middleware, admin API, or admin page was found. Add user listing, search, filters, account details, create, update, and confirmed deletion. Safeguard the current and last admin and prevent self-promotion. Decide how account deletion treats linked billing records. |
-| 5. Payment failure prediction | Missing | No model, training data pipeline, evaluation, prediction route, or UI was found. Existing payment outcomes are recorded by simulated paths, so they cannot stand in for genuine outcomes. A predictor needs provenance-aware training data, time-ordered features and evaluation, low/medium/high output with contributing factors, and an unavailable state for invalid or insufficient data. Document the final model, preprocessing, training, evaluation, prediction, and limitations after inspecting usable data. |
-| 6. Future Enhancements | Blocked | No presentation or slide contents were found in the project, its parent project folder, local Git history, or the nearby Desktop presentation search. The slide is required to identify the promised work. |
-| 7. Dummy data removal | Partial | Login requires credentials. The main dashboard reads database records, but the subscription read route inserts demo rows for accounts without subscriptions. The landing, login, profile, dashboard mini-strips, and standalone scripts still contain sample values. Add an owner-scoped subscription creation path and connect it to the empty state. Keep development fixtures opt-in and preserve genuine records during any cleanup. |
-| 8. Existing billing functionality | Partial | Billing and ownership paths are present. Subscription creation is missing, payment outcomes use a mock provider, and webhook behavior differs from the payment route. Verify subscription management, invoices, attempts, dunning, retry and recovery, webhooks, period validation, duplicates, and ownership against the new authentication once implemented. |
-| 9. Complete testing | Partial | Five manual billing test pages exist. There is no `npm test` script or automated suite. Coverage still needed for registration and email outcomes; passwords, OTP expiry, reuse, resend, logout and restoration; admin access and CRUD; prediction inputs and explanations; user isolation and database-backed billing and dashboard workflows. |
-| 10. README and team handoff | Missing | The README consists of a title. It needs setup, environment, MongoDB and email configuration, auth and admin behavior, AI, API, and tests. `TEAM_CONTRIBUTION.md` is absent and should map modules, files, dependencies, and test responsibilities with assignments marked for team confirmation. |
+The baseline used password-only sessions and simulated payment outcomes. The project added email verification, server-backed sessions, an admin interface, and payment failure prediction after that review. The original dashboard also seeded sample subscriptions into empty accounts. The React migration replaced that behavior with owner-scoped creation and empty states. Slide 8 arrived after the baseline review and provided the scope for the billing enhancements.
 
-## Demo data and placeholders
+### Original demo data and placeholders
 
 | Location | Finding |
 | --- | --- |
@@ -49,7 +78,7 @@ Ledger uses static HTML, CSS, and browser JavaScript with a Node.js, Express, an
 
 The application pages use inline icons and CSS decoration. The review found no standalone placeholder image assets in the project tree.
 
-## Existing files expected to change
+### Files originally expected to change
 
 | Area | Files and purpose |
 | --- | --- |
@@ -58,13 +87,13 @@ The application pages use inline icons and CSS decoration. The review found no s
 | Application data and empty states | `index.html`, `js/landing.js`, `dashboard.html`, `js/dashboard.js`, `css/dashboard.css`, `profile.html`, `js/profile.js`, and `css/profile.css` for real records and empty states. Review the standalone scripts and manual test pages for isolated operation without fixed application IDs. |
 | Project configuration | `package.json`, `package-lock.json` if dependencies change, and `README.md` for repeatable setup and testing. |
 
-## New files expected
+### Files originally expected to be added
 
 - Shared authentication and role middleware, persisted OTP challenge and session state, email service and templates, a safe administrator bootstrap entry point, an admin route and browser page, a payment-risk model service and route, and automated tests with isolated fixtures.
 - A secret-free example environment file and ignore rules for local secrets and dependency directories. `TEAM_CONTRIBUTION.md` for the team handoff.
 - Future Enhancements files depend on the slide.
 
-## Risks and dependencies
+### Original risks and dependencies
 
 - Existing JWTs contain an account identifier and have no OTP-backed session requirement. Every protected route must enforce the new session contract to make OTP mandatory. Profile email updates also affect the destination of future login challenges.
 - The workspace contains a local `backend/.env` and pre-existing staged, modified, and untracked files. The environment file was excluded from inspection. Preserve existing changes and use isolated MongoDB and controlled email delivery for verification.
@@ -73,13 +102,13 @@ The application pages use inline icons and CSS decoration. The review found no s
 - The payment models and code currently support mock outcomes only. Genuine historical labels depend on an available production-like data source. A report can only describe the predictive performance observed on suitable held-out data.
 - Email requires a configured provider and a verified sender for live delivery checks. Admin provisioning requires an explicit authorized mechanism. The slide is the sole source for Phase 6 scope.
 
-## Baseline verification
+### Baseline verification
 
 - `node --check` passed for all 26 JavaScript files in `backend/` and `js/`.
 - Staged and unstaged `git diff --check` passed. Git emitted line-ending normalization warnings for existing files.
 - `npm test` reported a missing `test` script. No end-to-end, MongoDB, or email delivery tests were run during the audit.
 
-## Verification after implementation
+### First implementation verification
 
 - The React production build passed. The final test run passed 16 checks with an isolated MongoDB replica set, controlled provider responses, and a Chromium workflow test.
 - The provider checks exercised Resend acceptance and rejection and Stripe sandbox checkout, retry dispatch, and signed webhook handling. Direct inbox delivery and a payment through the actual Stripe sandbox require configured provider credentials.
