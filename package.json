@@ -8,6 +8,7 @@
     "dev": "nodemon backend/server.js",
     "dev:web": "vite",
     "build": "vite build",
+    "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand",
     "promote-admin": "node backend/scripts/promote-admin.js"
   },
   "repository": {
@@ -38,6 +39,7 @@
     "stripe": "^23.2.0"
   },
   "devDependencies": {
+    "jest": "30.2.0",
     "nodemon": "^3.1.14",
     "vite": "^8.4.0"
   }
