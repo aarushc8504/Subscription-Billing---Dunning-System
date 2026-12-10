@@ -6,13 +6,15 @@ const supportEmail = publicSite.contactEmail;
 const linkedIn = "https://www.linkedin.com/in/aarush-bansal-a60547321/";
 
 const navigation = Object.entries(publicSite.pages)
-  .filter(([href]) => href !== "/faqs")
+  .filter(([href]) => !["/faqs", "/terms", "/privacy"].includes(href))
   .map(([href, label]) => [label, href]);
 
 const resources = [
   ["Documentation", `${repository}/blob/main/README.md`],
   ["User Guide", `${repository}/blob/main/README.md#billing-tools`],
   ["FAQs", "/faqs"],
+  [publicSite.pages["/terms"], "/terms"],
+  [publicSite.pages["/privacy"], "/privacy"],
   ["Help & Support", `${repository}/issues`],
   ["GitHub Repository", repository]
 ];
