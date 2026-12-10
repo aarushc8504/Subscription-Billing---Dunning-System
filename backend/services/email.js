@@ -5,6 +5,34 @@ function escapeHtml(text) {
   return text.replace(/[&<>"']/g, character => entities[character]);
 }
 
+function contactEmail({ name, email, subject, message }) {
+  return {
+    subject: "Ledger contact: " + subject,
+    replyTo: email,
+    text: ["New message from the Ledger contact form.", "Name: " + name, "Email: " + email, "", message].join("\n"),
+    html: `
+      <div style="background:#f5f4ee;padding:24px 12px;color:#26352b;font:16px/1.6 Arial,sans-serif">
+        <div style="max-width:540px;margin:0 auto;background:#fff;border:1px solid #dce1d9;border-radius:12px;padding:24px">
+          <h1 style="font:26px/1.2 Georgia,serif;margin:20px 0 14px">${escapeHtml(subject)}</h1>
+          <p style="margin:0"><strong>From:</strong> ${escapeHtml(name)} (${escapeHtml(email)})</p>
+          <div style="margin-top:18px;border-top:1px solid #dce1d9;padding-top:16px;overflow-wrap:anywhere">${escapeHtml(message).replace(/\r\n|\r|\n/g, "<br>")}</div>
+        </div>
+      </div>`
+  };
+}
+
+function brandEmail(message) {
+  const logo = "https://ledger-billing.onrender.com/assets/ledger-logo.png";
+  const body = message.html || `<div style="padding:16px 20px;color:#26352b;font:16px/1.6 Arial,sans-serif">${escapeHtml(message.text).replace(/\r\n|\r|\n/g, "<br>")}</div>`;
+  return { ...message, html: `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f4ee">
+      <tr><td align="center" style="padding:18px 12px 8px">
+        <img src="${logo}" alt="Ledger" width="44" height="44" style="display:block;color:#315641;font:bold 14px Arial,sans-serif">
+      </td></tr>
+      <tr><td>${body}</td></tr>
+    </table>` };
+}
+
 function welcomeEmail({ name }) {
   let dashboard = "";
   if (process.env.PUBLIC_APP_URL) {
@@ -65,6 +93,7 @@ function sharedReminderEmail({ subject, replyTo, title, greeting, intro, summary
 }
 
 const templates = {
+  contact: contactEmail,
   welcome: welcomeEmail,
   resetOtp: ({ code, minutes }) => ({
     subject: "Reset your Ledger password",
@@ -126,7 +155,7 @@ async function sendWithGmailApi(type, to, message) {
 }
 
 async function sendEmail(type, to, fields, key) {
-  const message = templates[type] ? templates[type](fields) : fields;
+  const message = brandEmail(templates[type] ? templates[type](fields) : fields);
   const { RESEND_API_KEY, EMAIL_FROM } = process.env;
   if (!emailConfigured()) {
     console.warn("Email provider unavailable", { type });

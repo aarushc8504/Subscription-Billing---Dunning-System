@@ -34,11 +34,7 @@ router.post("/", validateContact,
   async (req, res) => {
     const { name, email, subject, message } = res.locals.contact;
     const recipient = process.env.CONTACT_RECIPIENT || contactEmail;
-    const result = await sendEmail("contact", recipient, {
-      subject: "Ledger contact: " + subject,
-      replyTo: email,
-      text: ["New message from the Ledger contact form.", "Name: " + name, "Email: " + email, "", message].join("\n")
-    });
+    const result = await sendEmail("contact", recipient, { name, email, subject, message });
     if (result.status !== "accepted") {
       return res.status(503).json({ message: "We couldn’t send your message. Try again later." });
     }

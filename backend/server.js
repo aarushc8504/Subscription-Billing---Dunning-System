@@ -62,6 +62,8 @@ app.use("/api/dunning", dunningRoutes);
 app.use("/api/webhooks", webhookRoutes);
 
 const frontend = require("node:path").join(__dirname, "../dist");
+const shared = require("node:path").join(__dirname, "../shared");
+app.get("/assets/ledger-logo.png", (_req, res) => res.sendFile("ledger-logo.png", { root: shared }));
 app.use("/assets", express.static(require("node:path").join(frontend, "assets")));
 app.get([...Object.keys(publicPages), "/login", "/profile", "/dashboard", "/reports", "/admin", "/index.html", "/login.html", "/profile.html", "/dashboard.html"], (req, res, next) => {
   res.sendFile("index.html", { root: frontend }, error => {
